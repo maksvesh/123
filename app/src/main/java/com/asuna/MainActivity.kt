@@ -168,7 +168,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             startForegroundService(Intent(this, VoiceService::class.java))
             settings.background = true
             // Без этого Android может усыпить сервис при выключенном экране
-            val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
             if (!pm.isIgnoringBatteryOptimizations(packageName)) {
                 startActivity(
                     Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
