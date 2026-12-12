@@ -104,6 +104,12 @@ class Assistant(private val ctx: Context, private val s: AppSettings) {
             return remind(unit, m.groupValues[3])
         }
 
+        // --- музыка в Яндекс Музыке ---
+        if (has("музык")) {
+            val action = if (has("пауз|останов|выключи")) "pause" else "play"
+            return Media.control(ctx, action)
+        }
+
         // --- открыть поиск в браузере (раньше, чем «открой приложение») ---
         Regex("^(?:открой|покажи) (?:в браузере )?поиск(?: в интернете)?\\s*(.*)").find(t)?.let { m ->
             val q = m.groupValues[1].trim()
@@ -162,18 +168,7 @@ class Assistant(private val ctx: Context, private val s: AppSettings) {
         return "Хорошо, напомню: $text."
     }
 
-    private fun openApp(name: String): Boolean {
-        val pm = ctx.packageManager
-        val launchable = pm.queryIntentActivities(
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0,
-        )
-        val hit = launchable.firstOrNull {
-            it.loadLabel(pm).toString().lowercase(Locale("ru", "RU")).contains(name)
-        } ?: return false
-        val launch = pm.getLaunchIntentForPackage(hit.activityInfo.packageName) ?: return false
-        ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return true
-    }
+    private fun openApp(name: String): Boolean = AppResolver.open(ctx, name, s.aliases)
 
     private fun openUrl(url: String) {
         ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

@@ -28,6 +28,11 @@ class AppSettings(ctx: Context) {
         get() = prefs.getString("city", "Ульяновск") ?: "Ульяновск"
         set(v) = prefs.edit().putString("city", v).apply()
 
+    /** Свои названия приложений: «вк=sova; тг=augram». */
+    var aliases: String
+        get() = prefs.getString("aliases", "") ?: ""
+        set(v) = prefs.edit().putString("aliases", v).apply()
+
     /** Включён ли фоновый режим (слушать и без открытого приложения). */
     var background: Boolean
         get() = prefs.getBoolean("background", false)
