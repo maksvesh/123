@@ -167,7 +167,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
             startForegroundService(Intent(this, VoiceService::class.java))
             settings.background = true
-            status.text = "Фоновый режим включён. Скажите «Асуна» из любого приложения."
+            // Без этого Android может усыпить сервис при выключенном экране
+            val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                startActivity(
+                    Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        android.net.Uri.parse("package:$packageName"))
+                )
+            }
+            status.text = "Фоновый режим включён. Скажите «Асуна» из любого приложения, даже при выключенном экране."
         } else {
             stopService(Intent(this, VoiceService::class.java))
             settings.background = false

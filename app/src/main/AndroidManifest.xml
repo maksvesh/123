@@ -7,6 +7,10 @@
     <!-- Фоновое прослушивание: сервис переднего плана с доступом к микрофону -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Чтобы прослушивание не засыпало при выключенном экране -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Просим не выключать приложение в режиме экономии батареи -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Нужно только для яркости; пользователь выдаёт его вручную в системных настройках -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
 
