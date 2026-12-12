@@ -1,15 +1,17 @@
 package com.asuna
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.KeyguardManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -20,36 +22,36 @@ import org.vosk.android.SpeechService
 import java.util.Locale
 
 /**
- * Фоновое прослушивание: слушает микрофон даже когда приложение свёрнуто,
+ * Фоновое прослушивание: слушает микрофон при свёрнутом приложении и выключенном экране,
  * ждёт слово «Асуна» и выполняет команду или отвечает голосом.
- * Распознавание идёт офлайн (Vosk), поэтому интернет нужен только для ответов ИИ и поиска.
+ *
+ * Работа по шагам: слушаем → услышали «Асуна» → слушаем команду → отвечаем → снова слушаем.
+ * Микрофон на время ответа полностью отпускается и включается снова, поэтому он не может «зависнуть» на паузе.
+ * Уведомление показывает, что именно распознано: по нему видно, слышит ли телефон и как записано слово.
  */
 class VoiceService : Service() {
     private var speech: SpeechService? = null
     private var model: Model? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var awaitingCommand = false
     private var wakeLock: PowerManager.WakeLock? = null
-    @Volatile private var starting = false
+    private var starting = false
+    private var awaitingCommand = false
     private lateinit var assistant: Assistant
+    private val main = Handler(Looper.getMainLooper())
+    private var commandTimeout: Runnable? = null
+    @Volatile private var epoch = 0
+    private enum class Mode { WAKE, COMMAND }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        val settings = AppSettings(this)
-        assistant = Assistant(this, settings)
+        assistant = Assistant(this, AppSettings(this))
         createChannel()
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 tts?.language = Locale("ru", "RU")
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) { speech?.setPause(false) }
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) { speech?.setPause(false) }
-                })
                 ttsReady = true
             }
         }
@@ -75,12 +77,9 @@ class VoiceService : Service() {
             Thread {
                 try {
                     ModelStore.ensure(ctx) { msg -> update(msg) }
-                    val m = Model(ModelStore.modelPath(ctx))
-                    model = m
-                    val svc = SpeechService(Recognizer(m, SAMPLE_RATE), SAMPLE_RATE)
-                    svc.startListening(listener)
-                    speech = svc
-                    update("Слушаю. Скажите «Асуна» и команду.")
+                    model = Model(ModelStore.modelPath(ctx))
+                    update("Модель готова. Скажите «Асуна».")
+                    main.post { listenForWake() }
                 } catch (e: Exception) {
                     update("Не удалось запустить: ${e.message ?: "ошибка"}")
                 } finally {
@@ -92,10 +91,10 @@ class VoiceService : Service() {
     }
 
     override fun onDestroy() {
-        speech?.stop()
-        speech?.shutdown()
-        speech = null
+        main.removeCallbacksAndMessages(null)
+        stopSpeech()
         model?.close()
+        model = null
         tts?.stop()
         tts?.shutdown()
         wakeLock?.let { if (it.isHeld) it.release() }
@@ -103,70 +102,141 @@ class VoiceService : Service() {
         super.onDestroy()
     }
 
-    private val listener = object : org.vosk.android.RecognitionListener {
-        override fun onPartialResult(hypothesis: String?) {}
-        override fun onResult(hypothesis: String?) = heard(hypothesis)
-        override fun onFinalResult(hypothesis: String?) = heard(hypothesis)
-        override fun onError(e: Exception?) { update("Ошибка микрофона: ${e?.message ?: "неизвестно"}") }
+    // ---------- шаг 1: слушаем, ждём имя ----------
+
+    private fun listenForWake() {
+        awaitingCommand = false
+        startSpeech(Mode.WAKE)
+        update("Слушаю. Скажите «Асуна».")
+    }
+
+    /** Слушатель одной сессии распознавания. События старых сессий (после stop) игнорируются. */
+    private fun listenerFor(mode: Mode, id: Int) = object : org.vosk.android.RecognitionListener {
+        override fun onPartialResult(hypothesis: String?) { if (id == epoch) showHeard(hypothesis) }
+        override fun onResult(hypothesis: String?) { if (id == epoch) onText(mode, textOf(hypothesis)) }
+        override fun onFinalResult(hypothesis: String?) { if (id == epoch) onText(mode, textOf(hypothesis)) }
+        override fun onError(e: Exception?) { if (id == epoch) update("Ошибка микрофона: ${e?.message ?: "неизвестно"}") }
         override fun onTimeout() {}
     }
 
-    private fun heard(json: String?) {
-        val text = runCatching { JSONObject(json ?: "{}").optString("text") }.getOrDefault("")
-        if (text.isNotBlank()) onText(text)
+    private fun onText(mode: Mode, raw: String) {
+        if (mode == Mode.WAKE) onWakeText(raw) else onCommandText(raw)
     }
 
-    private fun onText(raw: String) {
-        val t = raw.lowercase(Locale("ru", "RU")).replace('ё', 'е').trim()
-        val match = WAKE.find(t)
-        when {
-            match != null -> {
-                val command = t.substring(match.range.last + 1).trim()
-                if (command.isEmpty()) {
-                    // Сказали только имя — ждём команду следующей фразой
-                    awaitingCommand = true
-                    update("Слушаю команду…")
-                    say("Слушаю")
-                } else {
-                    awaitingCommand = false
-                    runCommand(command)
-                }
-            }
-            awaitingCommand -> {
-                awaitingCommand = false
-                runCommand(t)
-            }
-            else -> Unit // это не к нам
+    private fun onWakeText(raw: String) {
+        if (raw.isBlank()) return
+        val t = normalize(raw)
+        update("Услышала: «$raw»")
+        val match = WAKE.find(t) ?: return
+        val command = t.substring(match.range.last + 1).trim()
+        stopSpeech()
+        if (command.isEmpty()) {
+            say("Слушаю") { listenForCommand() }
+        } else {
+            runCommand(command)
         }
     }
+
+    // ---------- шаг 2: слушаем команду ----------
+
+    private fun listenForCommand() {
+        awaitingCommand = true
+        startSpeech(Mode.COMMAND)
+        update("Слушаю команду…")
+        // Если команды нет, возвращаемся к ожиданию имени
+        commandTimeout?.let { main.removeCallbacks(it) }
+        commandTimeout = Runnable { if (awaitingCommand) { awaitingCommand = false; stopSpeech(); listenForWake() } }
+        main.postDelayed(commandTimeout!!, COMMAND_TIMEOUT_MS)
+    }
+
+    private fun onCommandText(raw: String) {
+        if (!awaitingCommand || raw.isBlank()) return
+        awaitingCommand = false
+        commandTimeout?.let { main.removeCallbacks(it) }
+        stopSpeech()
+        runCommand(normalize(raw))
+    }
+
+    // ---------- шаг 3: выполнить и ответить ----------
 
     private fun runCommand(command: String) {
         // Экран заблокирован: программы и таймер открываются только после разблокировки
         val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         if (keyguard.isKeyguardLocked && NEEDS_UNLOCK.containsMatchIn(command)) {
-            update("Нужна разблокировка телефона.")
-            say("Разблокируйте телефон, и я это открою.")
+            say("Разблокируйте телефон, и я это открою.") { listenForWake() }
             return
         }
-        speech?.setPause(true)
         update("Думаю…")
         Thread {
             val reply = assistant.handle(command)
-            update(reply)
-            say(reply)
+            main.post { say(reply) { listenForWake() } }
         }.start()
     }
 
-    /** Говорит текст. Распознавание приостанавливается на время речи, чтобы Асуна не слушала сама себя. */
-    private fun say(text: String) {
+    /**
+     * Говорит текст и затем вызывает [next]. Ждём окончания речи или, если синтезатор молчит,
+     * таймер по длине текста, чтобы Асуна не застряла в ожидании.
+     */
+    private fun say(text: String, next: () -> Unit = {}) {
+        update(text)
         val engine = tts
-        if (ttsReady && engine != null) {
-            speech?.setPause(true)
-            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "asuna-${System.nanoTime()}")
+        if (!ttsReady || engine == null) {
+            main.post { next() }
+            return
+        }
+        var finished = false
+        val finish = {
+            if (!finished) {
+                finished = true
+                main.post { next() }
+            }
+        }
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) = finish()
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) = finish()
+        })
+        val id = "asuna-${System.nanoTime()}"
+        val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+        if (result == TextToSpeech.ERROR) {
+            finish()
         } else {
-            speech?.setPause(false)
+            // Страховка: если колбэк не придёт, продолжаем по времени
+            main.postDelayed({ finish() }, (text.length * 90L + 1500L))
         }
     }
+
+    // ---------- микрофон ----------
+
+    private fun startSpeech(mode: Mode) {
+        stopSpeech()
+        val m = model ?: return
+        val id = ++epoch
+        val svc = SpeechService(Recognizer(m, SAMPLE_RATE), SAMPLE_RATE)
+        svc.startListening(listenerFor(mode, id))
+        speech = svc
+    }
+
+    private fun stopSpeech() {
+        epoch++ // поздние события прежней сессии теперь будут проигнорированы
+        speech?.stop()
+        speech?.shutdown()
+        speech = null
+    }
+
+    // ---------- помощники ----------
+
+    private fun textOf(json: String?): String =
+        runCatching { JSONObject(json ?: "{}").optString("text") }.getOrDefault("")
+
+    private fun showHeard(json: String?) {
+        val text = runCatching { JSONObject(json ?: "{}").optString("partial") }.getOrDefault("")
+        if (text.isNotBlank()) update("Слышу: «$text»")
+    }
+
+    private fun normalize(s: String): String =
+        s.lowercase(Locale("ru", "RU")).replace('ё', 'е').trim()
 
     private fun createChannel() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -193,9 +263,13 @@ class VoiceService : Service() {
         private const val NOTE_ID = 7
         private const val CHANNEL = "asuna_listen"
         private const val SAMPLE_RATE = 16000f
+        private const val COMMAND_TIMEOUT_MS = 9000L
 
-        /** «Асуна» и как её обычно распознаёт речь: асуна, ассуна, осуна (без \b, т.к. он не работает с кириллицей). */
-        private val WAKE = Regex("(асун|ассун|осун)[аеуюы]?")
+        /**
+         * Имя «Асуна» и как его часто записывает распознавание: асуна, ассуна, осуна, азуна, асуну, асун.
+         * Пробелы допускаются: «а суна» тоже ловится. Команда — всё, что сказано после имени.
+         */
+        private val WAKE = Regex("(?:а ?|о ?)?[сз]{1,2} ?у ?н[аеуы]?|а ?з ?у ?н[аеуы]?|асона")
 
         /** Команды, которым нужен экран: запуск приложений и таймер через часы. */
         private val NEEDS_UNLOCK = Regex("^(открой|запусти|покажи)|таймер на")
