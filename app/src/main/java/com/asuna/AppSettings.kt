@@ -28,6 +28,11 @@ class AppSettings(ctx: Context) {
         get() = prefs.getString("city", "Ульяновск") ?: "Ульяновск"
         set(v) = prefs.edit().putString("city", v).apply()
 
+    /** Ключ OpenAI только для распознавания команд. Пусто = системное распознавание Android. */
+    var sttKey: String
+        get() = prefs.getString("stt_key", "") ?: ""
+        set(v) = prefs.edit().putString("stt_key", v).apply()
+
     /** Свои названия приложений: «вк=sova; тг=augram». */
     var aliases: String
         get() = prefs.getString("aliases", "") ?: ""

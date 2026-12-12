@@ -197,7 +197,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val baseUrl = EditText(this).apply { hint = "Адрес API (для openai)"; setText(settings.baseUrl) }
         val city = EditText(this).apply { hint = "Город для погоды"; setText(settings.city) }
         val aliases = EditText(this).apply { hint = "Свои названия: вк=sova; тг=augram"; setText(settings.aliases) }
-        listOf(provider, key, model, baseUrl, city, aliases).forEach { box.addView(it) }
+        val sttKey = EditText(this).apply { hint = "Ключ OpenAI для команд (необязательно)"; setText(settings.sttKey) }
+        listOf(provider, key, model, baseUrl, city, aliases, sttKey).forEach { box.addView(it) }
 
         AlertDialog.Builder(this)
             .setTitle("Настройки")
@@ -209,6 +210,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 settings.baseUrl = baseUrl.text.toString().trim().ifEmpty { "https://api.openai.com/v1" }
                 settings.city = city.text.toString().trim().ifEmpty { "Ульяновск" }
                 settings.aliases = aliases.text.toString().trim()
+                settings.sttKey = sttKey.text.toString().trim()
                 say("Настройки сохранены.")
             }
             .setNegativeButton("Отмена", null)

@@ -146,8 +146,13 @@ class VoiceService : Service() {
 
     private fun listenForCommand() {
         awaitingCommand = true
-        stopSpeech() // отдаём микрофон системному распознаванию речи
+        stopSpeech() // отдаём микрофон распознаванию команды
         update("Слушаю команду…")
+        val sttKey = AppSettings(this).sttKey
+        if (sttKey.isNotBlank()) {
+            listenOpenAi(sttKey)
+            return
+        }
         commandTimeout?.let { main.removeCallbacks(it) }
         commandTimeout = Runnable {
             if (awaitingCommand) {
@@ -162,6 +167,48 @@ class VoiceService : Service() {
             startGoogleCommand()
         } else {
             startSpeech(Mode.COMMAND) // запасной вариант: офлайн-модель
+        }
+    }
+
+    /** Записывает фразу и распознаёт её через OpenAI. Сеть и запись идут в фоне, результат возвращается в главный поток. */
+    private fun listenOpenAi(key: String) {
+        Thread {
+            val pcm = SpeechToText.record()
+            if (pcm == null) {
+                main.post { finishCommand("Не расслышала. Повторите, пожалуйста.") }
+            } else {
+                val text = try {
+                    SpeechToText.transcribe(key, pcm)
+                } catch (e: Exception) {
+                    null
+                }
+                main.post {
+                    if (text == null) finishCommand("Не получилось распознать команду. Проверьте интернет и ключ OpenAI.")
+                    else onTranscribed(text)
+                }
+            }
+        }.start()
+    }
+
+    private fun finishCommand(msg: String) {
+        awaitingCommand = false
+        say(msg) { listenForWake() }
+    }
+
+    /** Общий разбор распознанной фразы: отделяем имя и выполняем команду. */
+    private fun onTranscribed(raw: String) {
+        awaitingCommand = false
+        val t = normalize(raw)
+        if (t.isBlank()) {
+            say("Не расслышала. Повторите, пожалуйста.") { listenForWake() }
+            return
+        }
+        val m = WAKE.find(t)
+        val command = if (m != null) t.substring(m.range.last + 1).trim() else t
+        if (command.isEmpty()) {
+            say("Слушаю") { listenForCommand() }
+        } else {
+            runCommand(command)
         }
     }
 
@@ -185,21 +232,8 @@ class VoiceService : Service() {
     private val googleListener = object : android.speech.RecognitionListener {
         override fun onResults(results: android.os.Bundle?) {
             if (!awaitingCommand) return
-            awaitingCommand = false
             commandTimeout?.let { main.removeCallbacks(it) }
-            val raw = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-            if (raw.isBlank()) {
-                say("Не расслышала. Повторите, пожалуйста.") { listenForWake() }
-                return
-            }
-            val t = normalize(raw)
-            val m = WAKE.find(t)
-            val command = if (m != null) t.substring(m.range.last + 1).trim() else t
-            if (command.isEmpty()) {
-                say("Слушаю") { listenForCommand() }
-            } else {
-                runCommand(command)
-            }
+            onTranscribed(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty())
         }
 
         override fun onError(error: Int) {

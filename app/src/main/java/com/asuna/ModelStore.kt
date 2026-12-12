@@ -2,15 +2,19 @@ package com.asuna
 
 import android.content.Context
 import java.io.File
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.ZipInputStream
 
 /**
- * Модель офлайн-распознавания речи (Vosk, русский). Скачивается один раз при первом включении фонового режима.
+ * Большая офлайн-модель Vosk для обращения «Асуна» / «Вика».
+ * Хранится в приватной папке приложения: при удалении приложения удаляется вместе с ним.
+ * Архив распаковывается прямо во время загрузки, поэтому на телефоне не нужно место под архив.
  */
 object ModelStore {
-    private const val ZIP_URL = "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip"
+    private const val ZIP_URL = "https://alphacephei.com/vosk/models/vosk-model-ru-0.42.zip"
 
     private fun root(ctx: Context) = File(ctx.filesDir, "vosk")
 
@@ -21,13 +25,42 @@ object ModelStore {
     fun ensure(ctx: Context, progress: (String) -> Unit) {
         if (ready(ctx)) return
         val root = root(ctx).apply { mkdirs() }
-        val zip = File(ctx.cacheDir, "vosk-ru.zip")
+        progress("Скачиваю модель распознавания речи (около 1,5 ГБ, это займёт время)…")
 
-        progress("Скачиваю модель распознавания речи (около 45 МБ)…")
-        download(zip, progress)
+        val conn = URL(ZIP_URL).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 60_000
+        conn.instanceFollowRedirects = true
+        val total = conn.contentLengthLong
+        var done = 0L
+        var lastReported = -10
+        val counted = object : FilterInputStream(conn.inputStream) {
+            override fun read(): Int {
+                val b = super.read()
+                if (b >= 0) tick(1)
+                return b
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                val n = super.read(b, off, len)
+                if (n > 0) tick(n.toLong())
+                return n
+            }
+
+            private fun tick(n: Long) {
+                done += n
+                if (total > 0) {
+                    val pct = (done * 100 / total).toInt()
+                    if (pct >= lastReported + 5) {
+                        lastReported = pct
+                        progress("Скачиваю модель: $pct%")
+                    }
+                }
+            }
+        }
+
+        counted.use { unzip(it, root) }
         progress("Распаковываю модель…")
-        unzip(zip, root)
-        zip.delete()
 
         val inner = root.listFiles()?.firstOrNull { it.isDirectory && File(it, "am").exists() }
             ?: throw IllegalStateException("в архиве не найдена модель")
@@ -37,37 +70,9 @@ object ModelStore {
         }
     }
 
-    private fun download(target: File, progress: (String) -> Unit) {
-        val conn = URL(ZIP_URL).openConnection() as HttpURLConnection
-        conn.connectTimeout = 15_000
-        conn.readTimeout = 30_000
-        conn.instanceFollowRedirects = true
-        val total = conn.contentLengthLong
-        conn.inputStream.use { input ->
-            target.outputStream().use { out ->
-                val buf = ByteArray(64 * 1024)
-                var done = 0L
-                var lastReported = -10
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
-                    done += n
-                    if (total > 0) {
-                        val pct = (done * 100 / total).toInt()
-                        if (pct >= lastReported + 10) {
-                            lastReported = pct
-                            progress("Скачиваю модель: $pct%")
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private fun unzip(zip: File, dest: File) {
+    private fun unzip(input: InputStream, dest: File) {
         val destPath = dest.canonicalPath
-        ZipInputStream(zip.inputStream().buffered()).use { zis ->
+        ZipInputStream(input.buffered()).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
                 val out = File(dest, entry.name)
