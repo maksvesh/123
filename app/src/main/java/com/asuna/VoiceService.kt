@@ -13,6 +13,8 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import org.json.JSONObject
@@ -40,6 +42,7 @@ class VoiceService : Service() {
     private lateinit var assistant: Assistant
     private val main = Handler(Looper.getMainLooper())
     private var commandTimeout: Runnable? = null
+    private var google: SpeechRecognizer? = null
     @Volatile private var epoch = 0
     private enum class Mode { WAKE, COMMAND }
 
@@ -93,6 +96,8 @@ class VoiceService : Service() {
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         stopSpeech()
+        google?.destroy()
+        google = null
         model?.close()
         model = null
         tts?.stop()
@@ -141,12 +146,81 @@ class VoiceService : Service() {
 
     private fun listenForCommand() {
         awaitingCommand = true
-        startSpeech(Mode.COMMAND)
+        stopSpeech() // отдаём микрофон системному распознаванию речи
         update("Слушаю команду…")
-        // Если команды нет, возвращаемся к ожиданию имени
         commandTimeout?.let { main.removeCallbacks(it) }
-        commandTimeout = Runnable { if (awaitingCommand) { awaitingCommand = false; stopSpeech(); listenForWake() } }
+        commandTimeout = Runnable {
+            if (awaitingCommand) {
+                awaitingCommand = false
+                google?.cancel()
+                stopSpeech()
+                listenForWake()
+            }
+        }
         main.postDelayed(commandTimeout!!, COMMAND_TIMEOUT_MS)
+        if (SpeechRecognizer.isRecognitionAvailable(this)) {
+            startGoogleCommand()
+        } else {
+            startSpeech(Mode.COMMAND) // запасной вариант: офлайн-модель
+        }
+    }
+
+    /**
+     * Команду распознаёт системный сервис речи Android: он заметно точнее офлайн-модели.
+     * Нужен интернет. Вызывать только из главного потока.
+     */
+    private fun startGoogleCommand() {
+        val rec = google ?: SpeechRecognizer.createSpeechRecognizer(this).also {
+            it.setRecognitionListener(googleListener)
+            google = it
+        }
+        rec.startListening(
+            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+        )
+    }
+
+    private val googleListener = object : android.speech.RecognitionListener {
+        override fun onResults(results: android.os.Bundle?) {
+            if (!awaitingCommand) return
+            awaitingCommand = false
+            commandTimeout?.let { main.removeCallbacks(it) }
+            val raw = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            if (raw.isBlank()) {
+                say("Не расслышала. Повторите, пожалуйста.") { listenForWake() }
+                return
+            }
+            val t = normalize(raw)
+            val m = WAKE.find(t)
+            val command = if (m != null) t.substring(m.range.last + 1).trim() else t
+            if (command.isEmpty()) {
+                say("Слушаю") { listenForCommand() }
+            } else {
+                runCommand(command)
+            }
+        }
+
+        override fun onError(error: Int) {
+            if (!awaitingCommand) return
+            awaitingCommand = false
+            commandTimeout?.let { main.removeCallbacks(it) }
+            val msg = if (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) {
+                "Нет связи, чтобы распознать команду."
+            } else {
+                "Не расслышала. Повторите, пожалуйста."
+            }
+            say(msg) { listenForWake() }
+        }
+
+        override fun onReadyForSpeech(params: android.os.Bundle?) {}
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onPartialResults(partialResults: android.os.Bundle?) {}
+        override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
     }
 
     private fun onCommandText(raw: String) {
@@ -263,13 +337,13 @@ class VoiceService : Service() {
         private const val NOTE_ID = 7
         private const val CHANNEL = "asuna_listen"
         private const val SAMPLE_RATE = 16000f
-        private const val COMMAND_TIMEOUT_MS = 9000L
+        private const val COMMAND_TIMEOUT_MS = 12000L
 
         /**
          * Имя «Асуна» и как его часто записывает распознавание: асуна, ассуна, осуна, азуна, асуну, асун.
          * Пробелы допускаются: «а суна» тоже ловится. Команда — всё, что сказано после имени.
          */
-        private val WAKE = Regex("(?:а ?|о ?)?[сз]{1,2} ?у ?н[аеуы]?|а ?з ?у ?н[аеуы]?|асона")
+        private val WAKE = Regex("(?:а ?|о ?)?[сз]{1,2} ?у ?н[аеуы]?|а ?з ?у ?н[аеуы]?|асона|ассистент|асистент")
 
         /** Команды, которым нужен экран: запуск приложений и таймер через часы. */
         private val NEEDS_UNLOCK = Regex("^(открой|запусти|покажи)|таймер на")
