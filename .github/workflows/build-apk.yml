@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -34,3 +37,12 @@ jobs:
         with:
           name: asuna-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish APK to release "latest" (anyone can download it)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk asuna.apk
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Асуна: последняя сборка" --notes "Собрано автоматически из main" --prerelease --target main
+          gh release upload latest asuna.apk --clobber
