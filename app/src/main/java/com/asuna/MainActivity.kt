@@ -33,6 +33,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var settings: AppSettings
     private lateinit var assistant: Assistant
     private var ttsReady = false
+    private lateinit var bgButton: Button
 
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
 
@@ -43,6 +44,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         settings = AppSettings(this)
         assistant = Assistant(this, settings)
+        bgButton.text = if (settings.background) "👂 Вкл" else "👂 Выкл"
         tts = TextToSpeech(this, this)
         recognizer = SpeechRecognizer.createSpeechRecognizer(this)
         recognizer.setRecognitionListener(recognitionListener)
@@ -153,6 +155,27 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
+    // ---------- фоновый режим ----------
+
+    /** Включает или выключает прослушивание в фоне (сервис с уведомлением). */
+    private fun toggleBackground() {
+        if (!settings.background) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1)
+                status.text = "Разрешите микрофон и попробуйте ещё раз."
+                return
+            }
+            startForegroundService(Intent(this, VoiceService::class.java))
+            settings.background = true
+            status.text = "Фоновый режим включён. Скажите «Асуна» из любого приложения."
+        } else {
+            stopService(Intent(this, VoiceService::class.java))
+            settings.background = false
+            status.text = "Фоновый режим выключен."
+        }
+        bgButton.text = if (settings.background) "👂 Вкл" else "👂 Выкл"
+    }
+
     // ---------- настройки ----------
 
     private fun showSettings() {
@@ -191,11 +214,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setTextColor(Color.WHITE)
             setPadding(32, 32, 32, 16)
         }
+        bgButton = Button(this).apply { text = "👂"; setOnClickListener { toggleBackground() } }
         val settingsBtn = Button(this).apply { text = "⚙"; setOnClickListener { showSettings() } }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(title, LinearLayout.LayoutParams(0, ViewGroupWrap, 1f))
+            addView(bgButton)
             addView(settingsBtn)
         }
 

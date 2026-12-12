@@ -45,6 +45,21 @@ class Assistant(private val ctx: Context, private val s: AppSettings) {
             has("сбрось|забудь разговор|новый разговор") -> { ai.reset(); return "Хорошо, начнём заново." }
         }
 
+        // --- фонарик ---
+        if (has("фонар")) {
+            val on = when {
+                has("выключ|погаси|гаси|отключ") -> false
+                has("включ|зажги|поставь|вруби") -> true
+                else -> !Flashlight.isOn
+            }
+            return try {
+                if (!Flashlight.set(ctx, on)) "На этом телефоне нет фонарика."
+                else if (on) "Фонарик включён." else "Фонарик выключен."
+            } catch (e: Exception) {
+                "Не получилось управлять фонариком: ${e.message ?: "ошибка"}"
+            }
+        }
+
         // --- звук ---
         when {
             has("громче") -> { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI); return "Сделала громче." }
@@ -89,14 +104,20 @@ class Assistant(private val ctx: Context, private val s: AppSettings) {
             return remind(unit, m.groupValues[3])
         }
 
-        // --- открыть приложение / найти в интернете ---
+        // --- открыть поиск в браузере (раньше, чем «открой приложение») ---
+        Regex("^(?:открой|покажи) (?:в браузере )?поиск(?: в интернете)?\\s*(.*)").find(t)?.let { m ->
+            val q = m.groupValues[1].trim()
+            openUrl(s.searchUrl() + URLEncoder.encode(q, "UTF-8"))
+            return if (q.isEmpty()) "Открываю поиск." else "Ищу в браузере: $q."
+        }
+
+        // --- открыть приложение ---
         group("^(?:открой|запусти)\\s+(.+)")?.let { name ->
             return if (openApp(name)) "Открываю $name." else "Не нашла приложение «$name». Проверьте, что оно установлено."
         }
-        Regex("^(?:найди|поищи|загугли)(?: в интернете)?\\s+(.+)").find(t)?.let { m ->
-            val q = m.groupValues[1].trim()
-            openUrl(s.searchUrl() + URLEncoder.encode(q, "UTF-8"))
-            return "Ищу в интернете: $q."
+        // --- поиск с ответом, как у голосового помощника: ИИ ищет в интернете и отвечает ---
+        Regex("^(?:найди|поищи|загугли|узнай|найди в интернете)\\s+(?:в интернете\\s+)?(.+)").find(t)?.let { m ->
+            return ai.ask("Найди в интернете актуальную информацию и коротко ответь: ${m.groupValues[1].trim()}")
         }
 
         // --- не команда: это разговор ---

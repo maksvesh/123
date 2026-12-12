@@ -28,6 +28,11 @@ class AppSettings(ctx: Context) {
         get() = prefs.getString("city", "Ульяновск") ?: "Ульяновск"
         set(v) = prefs.edit().putString("city", v).apply()
 
+    /** Включён ли фоновый режим (слушать и без открытого приложения). */
+    var background: Boolean
+        get() = prefs.getBoolean("background", false)
+        set(v) = prefs.edit().putBoolean("background", v).apply()
+
     fun effectiveModel(): String = model.ifBlank {
         if (provider == "anthropic") "claude-sonnet-5-5" else "gpt-4o-mini"
     }
