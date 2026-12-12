@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ScreenTranslator"
+rootProject.name = "Asuna"
 include(":app")
