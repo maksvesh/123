@@ -32,6 +32,7 @@
       <section id="messages" class="messages"></section>
 
       <footer class="composer">
+        <div id="replyBar" class="reply-bar" hidden></div>
         <div id="pending" class="pending" hidden></div>
         <div class="row">
           <label class="attach" title="Прикрепить фото или файл">
@@ -46,15 +47,44 @@
     </main>
   </div>
 
+  <button id="selBtn" class="sel-btn" hidden>Ответить на выделенное</button>
+
   <dialog id="settingsDialog">
-    <form id="settingsForm" class="form" method="dialog">
+    <form id="settingsForm" class="form" method="dialog" data-provider="ranvik">
       <h2>Настройки</h2>
-      <label>Адрес API
-        <input name="baseUrl" placeholder="https://api.ranvik.ru/v1" autocomplete="off" spellcheck="false">
+      <label>Провайдер
+        <select name="provider">
+          <option value="ranvik">Ranvik API</option>
+          <option value="gigachat">GigaChat (Сбер)</option>
+        </select>
       </label>
-      <label>API-ключ
-        <input name="apiKey" type="password" placeholder="rk_live_..." autocomplete="off">
-      </label>
+
+      <div class="only-ranvik">
+        <label>Адрес API
+          <input name="baseUrl" placeholder="https://api.ranvik.ru/v1" autocomplete="off" spellcheck="false">
+        </label>
+        <label>API-ключ
+          <input name="apiKey" type="password" placeholder="rk_live_..." autocomplete="off">
+        </label>
+      </div>
+
+      <div class="only-giga">
+        <label>Client ID
+          <input name="gigaClientId" autocomplete="off" spellcheck="false">
+        </label>
+        <label>Client Secret
+          <input name="gigaSecret" type="password" autocomplete="off">
+        </label>
+        <label>Тип доступа
+          <select name="gigaScope">
+            <option value="GIGACHAT_API_PERS">Физлица (GIGACHAT_API_PERS)</option>
+            <option value="GIGACHAT_API_B2B">ИП и юрлица (GIGACHAT_API_B2B)</option>
+            <option value="GIGACHAT_API_CORP">Корпоративный (GIGACHAT_API_CORP)</option>
+          </select>
+        </label>
+        <p class="hint">Секрет хранится на устройстве. Не публикуйте его и не вкладывайте в APK.</p>
+      </div>
+
       <div class="model-field">
         <span>Модель по умолчанию</span>
         <div class="row">
@@ -66,6 +96,7 @@
         <button type="button" id="fetchModels" class="ghost">Загрузить список моделей</button>
         <span id="fetchStatus" class="hint"></span>
       </div>
+
       <label>Системный промпт
         <textarea name="system" rows="4"></textarea>
       </label>
@@ -74,6 +105,7 @@
       </label>
       <label class="check"><input name="stream" type="checkbox"> Печатать ответ по мере генерации</label>
       <label class="check"><input name="useMemory" type="checkbox"> Учитывать память в ответах</label>
+      <label class="check"><input name="allowFiles" type="checkbox"> Разрешить модели отправлять файлы</label>
       <div class="row">
         <button type="button" id="exportBtn" class="ghost">Экспорт данных</button>
         <button type="button" id="importBtn" class="ghost">Импорт данных</button>

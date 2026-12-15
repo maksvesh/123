@@ -2,16 +2,34 @@
   'use strict';
 
   // ============ константы ============
+  const RANVIK_DEFAULT_URL = 'https://api.ranvik.ru/v1';
+  const GIGA_OAUTH_URL = 'https://ngw.devices.sberbank.ru:9443/api/v2/oauth';
+  const GIGA_API_URL = 'https://gigachat.devices.sberbank.ru/api/v1';
+
   const DEFAULT_SETTINGS = {
-    baseUrl: 'https://api.ranvik.ru/v1',
+    provider: 'ranvik',
+    baseUrl: RANVIK_DEFAULT_URL,
     apiKey: '',
+    gigaClientId: '',
+    gigaSecret: '',
+    gigaScope: 'GIGACHAT_API_PERS',
     model: 'claude-haiku-5-5',
     system: 'Ты полезный ассистент. Отвечай на языке пользователя.',
     temperature: 0.7,
     stream: true,
     useMemory: true,
-    modelList: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-flash'],
+    allowFiles: true,
+    modelLists: {
+      ranvik: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-flash'],
+      gigachat: [],
+    },
   };
+
+  const FILE_INSTRUCTION =
+    'Если пользователю нужен файл (код, документ, данные), ты можешь отправить его. ' +
+    'Для этого оформи содержимое файла блоком кода, в первой строке которого после ``` указано имя файла через двоеточие, ' +
+    'например: ```file:report.md  — и закрой блок тремя обратными кавычками. Используй это только когда файл действительно нужен.';
+
   const MAX_TEXT_CHARS = 200000;
   const MAX_IMAGE_SIDE = 1600;
   const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -25,9 +43,28 @@
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   })[c]);
+  const trunc = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s);
   const fmtDate = (t) => new Date(t).toLocaleString('ru-RU', {
     day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
   });
+
+  function uuid() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+
+  function utf8ToB64(s) {
+    const bytes = new TextEncoder().encode(s);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(bin);
+  }
 
   let toastTimer = null;
   function toast(msg) {
@@ -63,8 +100,7 @@
   }
 
   // ============ хранилище ============
-  // Чаты и память лежат в IndexedDB (в localStorage мало места под картинки).
-  // Настройки — в localStorage (небольшие).
+  // Чаты и память — в IndexedDB (в localStorage мало места под картинки). Настройки — в localStorage.
   const dbPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open('ranvik-chat', 1);
     req.onupgradeneeded = () => req.result.createObjectStore('kv');
@@ -92,14 +128,19 @@
   }
 
   // ============ состояние ============
-  let settings = { ...DEFAULT_SETTINGS };
+  let settings = structuredClone(DEFAULT_SETTINGS);
   let chats = [];
   let memory = [];
   let activeId = null;
-  let pending = [];      // вложения, ещё не отправленные
+  let pending = [];        // вложения, ещё не отправленные
   let busy = false;
   let abortCtrl = null;
   let renderQueued = false;
+  let replyDraft = null;   // { id, role, quote } — на что отвечаем
+  let editingId = null;    // id сообщения пользователя, которое редактируем
+  let selectedQuote = '';  // выделенный фрагмент
+  let selectedMsgId = null;
+  const tokenCache = new Map();
 
   function persistChats() {
     kvSet('chats', chats).catch(() => toast('Не удалось сохранить историю. Проверьте место на устройстве.'));
@@ -115,12 +156,70 @@
     }
   }
 
+  // ============ провайдеры ============
+  const isGiga = (cfg = settings) => cfg.provider === 'gigachat';
+  const apiBase = (cfg = settings) => (isGiga(cfg)
+    ? GIGA_API_URL
+    : (cfg.baseUrl || RANVIK_DEFAULT_URL).trim().replace(/\/+$/, ''));
+  const modelList = () => settings.modelLists[settings.provider] || [];
+
+  function hasCredentials() {
+    return isGiga() ? !!(settings.gigaClientId && settings.gigaSecret) : !!settings.apiKey.trim();
+  }
+
+  // Токен GigaChat: OAuth с Basic-авторизацией, живёт около 30 минут.
+  async function gigaToken(cfg) {
+    const id = (cfg.gigaClientId || '').trim();
+    const secret = (cfg.gigaSecret || '').trim();
+    if (!id || !secret) throw new Error('Укажите Client ID и Client Secret для GigaChat в настройках');
+    const scope = cfg.gigaScope || 'GIGACHAT_API_PERS';
+    const key = [id, secret, scope].join('|');
+    const cached = tokenCache.get(key);
+    if (cached && Date.now() < cached.exp - 60000) return cached.token;
+
+    const res = await fetch(GIGA_OAUTH_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Basic ' + btoa(id + ':' + secret),
+        RqUID: uuid(),
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: new URLSearchParams({ scope }).toString(),
+    });
+    if (!res.ok) throw await httpError(res);
+    const j = await res.json();
+    if (!j.access_token) throw new Error('GigaChat не вернул токен');
+    const exp = j.expires_at ? Number(j.expires_at) : Date.now() + 25 * 60000;
+    tokenCache.set(key, { token: j.access_token, exp });
+    return j.access_token;
+  }
+
+  async function authHeaders(cfg = settings) {
+    if (isGiga(cfg)) return { Authorization: 'Bearer ' + (await gigaToken(cfg)) };
+    return { Authorization: 'Bearer ' + (cfg.apiKey || '').trim() };
+  }
+
+  async function listModels(cfg) {
+    const res = await fetch(apiBase(cfg) + '/models', { headers: await authHeaders(cfg) });
+    if (!res.ok) throw await httpError(res);
+    const j = await res.json();
+    const ids = (j.data || []).map((m) => m.id).filter(Boolean);
+    if (!ids.length) throw new Error('список пуст');
+    return ids.sort();
+  }
+
+  // ============ чаты ============
   const activeChat = () => chats.find((c) => c.id === activeId) || null;
+
   function setActive(id) {
     activeId = id;
+    replyDraft = null;
+    editingId = null;
     if (id) localStorage.setItem(LS_ACTIVE, id);
     else localStorage.removeItem(LS_ACTIVE);
   }
+
   function currentModel() {
     return activeChat()?.model || settings.model;
   }
@@ -137,6 +236,10 @@
     }
     renderHeader();
   }
+
+  const newAssistant = (chat) => ({
+    id: uid(), role: 'assistant', content: '', model: chat.model, ts: Date.now(),
+  });
 
   function newChat() {
     const c = {
@@ -175,6 +278,7 @@
     renderSidebar();
     renderHeader();
     renderMessages(force);
+    renderReplyBar();
   }
 
   function renderHeader() {
@@ -200,36 +304,6 @@
       </div>`).join('');
   }
 
-  // ============ выбор модели (окно со всем списком и поиском) ============
-  let pickerCallback = null;
-  let pickerCurrent = '';
-
-  function openModelPicker(current, callback) {
-    pickerCallback = callback;
-    pickerCurrent = current || '';
-    $('#modelSearch').value = '';
-    $('#modelCustom').value = '';
-    renderModelOptions();
-    $('#modelDialog').showModal();
-  }
-
-  function renderModelOptions() {
-    const q = $('#modelSearch').value.trim().toLowerCase();
-    const all = settings.modelList;
-    const list = q ? all.filter((id) => id.toLowerCase().includes(q)) : all;
-    $('#modelCount').textContent = `Показано ${list.length} из ${all.length}`;
-    $('#modelOptions').innerHTML = list.length
-      ? list.map((id) => `<li><button data-model="${esc(id)}" class="${id === pickerCurrent ? 'current' : ''}">${esc(id)}</button></li>`).join('')
-      : '<li class="hint pad">Ничего не найдено. Введите название ниже.</li>';
-  }
-
-  function pickerDone(value) {
-    const cb = pickerCallback;
-    pickerCallback = null;
-    $('#modelDialog').close();
-    if (cb) cb(value);
-  }
-
   function renderMessages(force) {
     const box = $('#messages');
     const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 150;
@@ -244,7 +318,7 @@
       return;
     }
     const lastIdx = chat.messages.length - 1;
-    chat.messages.forEach((m, i) => box.appendChild(messageEl(m, i, i === lastIdx)));
+    chat.messages.forEach((m, i) => box.appendChild(messageEl(m, i === lastIdx)));
     if (force || nearBottom) box.scrollTop = box.scrollHeight;
   }
 
@@ -257,12 +331,20 @@
     });
   }
 
-  function messageEl(m, i, isLast) {
+  function actionBtn(act, label) {
+    return `<button data-act="${act}">${label}</button>`;
+  }
+
+  function messageEl(m, isLast) {
     const el = document.createElement('div');
     el.className = 'msg ' + m.role;
-    el.dataset.index = i;
+    el.dataset.id = m.id;
+    const editing = editingId === m.id && m.role === 'user';
     let html = '';
 
+    if (m.replyTo) {
+      html += `<div class="quote">↪ ${esc(trunc(m.replyTo.quote, 300))}</div>`;
+    }
     if (m.attachments && m.attachments.length) {
       html += '<div class="atts">' + m.attachments.map((a) => (
         a.kind === 'image'
@@ -272,7 +354,11 @@
     }
 
     if (m.role === 'user') {
-      html += `<div class="text">${esc(m.content).replace(/\n/g, '<br>')}</div>`;
+      if (editing) {
+        html += `<textarea class="edit-area" rows="3">${esc(m.content)}</textarea>`;
+      } else {
+        html += `<div class="text">${esc(m.content).replace(/\n/g, '<br>')}${m.edited ? ' <span class="hint">(изменено)</span>' : ''}</div>`;
+      }
     } else {
       html += `<div class="meta">${esc(m.model || '')}</div>`;
       if (m.content) {
@@ -284,11 +370,20 @@
       if (m.error) html += `<div class="err">⚠ ${esc(m.error)}</div>`;
     }
 
-    const actions = [];
-    if (m.role === 'assistant' && isLast && !busy) actions.push('<button data-act="retry">Повторить</button>');
-    actions.push('<button data-act="copy">Копировать</button>');
-    actions.push('<button data-act="del">Удалить</button>');
-    html += `<div class="actions-row">${actions.join('')}</div>`;
+    if (editing) {
+      html += `<div class="actions-row">
+        <button data-act="save-edit" class="primary small">Сохранить и перегенерировать</button>
+        <button data-act="cancel-edit" class="ghost small">Отмена</button>
+      </div>`;
+    } else {
+      const acts = [];
+      if (m.role === 'user' && !busy) acts.push(actionBtn('edit', 'Редактировать'));
+      if (m.role === 'assistant' && !busy) acts.push(actionBtn('regen', 'Перегенерировать'));
+      acts.push(actionBtn('reply', 'Ответить'));
+      acts.push(actionBtn('copy', 'Копировать'));
+      if (!busy) acts.push(actionBtn('del', 'Удалить'));
+      html += `<div class="actions-row">${acts.join('')}</div>`;
+    }
 
     el.innerHTML = html;
     return el;
@@ -303,6 +398,19 @@
     box.hidden = !pending.length;
   }
 
+  function renderReplyBar() {
+    const bar = $('#replyBar');
+    if (!replyDraft) {
+      bar.hidden = true;
+      bar.innerHTML = '';
+      return;
+    }
+    const who = replyDraft.role === 'assistant' ? 'ответ ассистента' : 'ваше сообщение';
+    bar.hidden = false;
+    bar.innerHTML = `<span>↪ Ответ на ${who}: «${esc(trunc(replyDraft.quote, 120))}»</span>
+      <button data-cancel-reply title="Отменить">×</button>`;
+  }
+
   function renderMemory() {
     const ul = $('#memList');
     ul.innerHTML = memory.length
@@ -310,7 +418,39 @@
       : '<li class="hint">Память пока пуста</li>';
   }
 
-  // ============ markdown (безопасный: всё экранируется) ============
+  // ============ выбор модели ============
+  let pickerCallback = null;
+  let pickerCurrent = '';
+
+  function openModelPicker(current, callback) {
+    pickerCallback = callback;
+    pickerCurrent = current || '';
+    $('#modelSearch').value = '';
+    $('#modelCustom').value = '';
+    renderModelOptions();
+    $('#modelDialog').showModal();
+  }
+
+  function renderModelOptions() {
+    const q = $('#modelSearch').value.trim().toLowerCase();
+    const all = modelList();
+    const list = q ? all.filter((id) => id.toLowerCase().includes(q)) : all;
+    $('#modelCount').textContent = all.length
+      ? `Показано ${list.length} из ${all.length}`
+      : 'Список не загружен. Введите название ниже или загрузите список в настройках.';
+    $('#modelOptions').innerHTML = list.length
+      ? list.map((id) => `<li><button data-model="${esc(id)}" class="${id === pickerCurrent ? 'current' : ''}">${esc(id)}</button></li>`).join('')
+      : (all.length ? '<li class="hint pad">Ничего не найдено. Введите название ниже.</li>' : '');
+  }
+
+  function pickerDone(value) {
+    const cb = pickerCallback;
+    pickerCallback = null;
+    $('#modelDialog').close();
+    if (cb) cb(value);
+  }
+
+  // ============ markdown (всё экранируется) ============
   function inline(s) {
     const codes = [];
     let out = esc(s).replace(/`([^`\n]+)`/g, (_, c) => {
@@ -368,26 +508,37 @@
   }
 
   function codeBlock(lang, code) {
+    if (/^file:/i.test(lang)) return fileCard(lang.slice(5), code);
     return `<div class="code">
       <div class="code-head"><span>${esc(lang || 'code')}</span><button data-copy>Копировать</button></div>
       <pre><code>${esc(code)}</code></pre>
     </div>`;
   }
 
+  // Файл, который отправила модель: карточка со ссылкой на скачивание
+  function fileCard(rawName, code) {
+    const name = (rawName || '').trim().replace(/[\\/:*?"<>|]+/g, '_') || 'file.txt';
+    const href = 'data:text/plain;charset=utf-8;base64,' + utf8ToB64(code);
+    return `<div class="filecard">
+      <span>📄 ${esc(name)} <span class="hint">(${code.length} симв.)</span></span>
+      <a class="dl" href="${href}" download="${esc(name)}">Скачать</a>
+    </div>`;
+  }
+
   function renderMarkdown(src) {
     let html = '';
-    const re = /```([\w+.#-]*)[ \t]*\n?([\s\S]*?)```/g;
+    const re = /```([^\n`]*)\n([\s\S]*?)```/g;
     let last = 0;
     let m;
     while ((m = re.exec(src))) {
       html += textBlock(src.slice(last, m.index));
-      html += codeBlock(m[1], m[2].replace(/\n$/, ''));
+      html += codeBlock(m[1].trim(), m[2].replace(/\n$/, ''));
       last = re.lastIndex;
     }
     const rest = src.slice(last);
     const open = rest.indexOf('```');
     if (open !== -1) {
-      // незакрытый блок кода (ответ ещё печатается)
+      // незакрытый блок (ответ ещё печатается)
       html += textBlock(rest.slice(0, open));
       const nl = rest.indexOf('\n', open);
       const lang = rest.slice(open + 3, nl === -1 ? rest.length : nl).trim();
@@ -456,11 +607,16 @@
     let text = m.content || '';
     const images = [];
     for (const a of m.attachments || []) {
-      if (a.kind === 'image') images.push(a);
+      if (a.kind === 'image' && !isGiga()) images.push(a);
+      else if (a.kind === 'image') text += `\n\n[Изображение ${a.name}: через GigaChat в этом клиенте картинки не передаются]`;
       else if (a.kind === 'text') text += `\n\n[Файл: ${a.name}]\n${a.text}`;
       else text += `\n\n[Прикреплён файл ${a.name} (${a.mime}). Содержимое не передано: модель принимает только текст и изображения.]`;
     }
     text = text.trim();
+    if (m.replyTo) {
+      const who = m.replyTo.role === 'assistant' ? 'ассистента' : 'пользователя';
+      text = `Пользователь отвечает на фрагмент сообщения ${who}:\n"""\n${m.replyTo.quote}\n"""\n\n${text}`;
+    }
     if (!images.length) return { role: 'user', content: text };
     const parts = [];
     if (text) parts.push({ type: 'text', text });
@@ -471,6 +627,7 @@
   function buildPayload(chat, upTo) {
     const messages = [];
     let system = (settings.system || '').trim();
+    if (settings.allowFiles) system += (system ? '\n\n' : '') + FILE_INSTRUCTION;
     if (settings.useMemory && memory.length) {
       system += (system ? '\n\n' : '') +
         'Важные сведения, которые пользователь попросил запомнить:\n' +
@@ -499,9 +656,9 @@
       } catch {
         detail = t;
       }
-    } catch { /* тело не прочитано — не страшно */ }
+    } catch { /* тело не прочитано */ }
     const hints = {
-      401: 'неверный API-ключ',
+      401: 'неверный ключ или секрет',
       402: 'недостаточно средств на балансе',
       403: 'доступ запрещён или не хватает средств',
       404: 'модель или адрес API не найдены',
@@ -542,7 +699,6 @@
       },
       end() {
         if (buf) handle(buf);
-        // сервер вернул обычный JSON вместо потока
         if (!full && raw.trim().startsWith('{')) {
           try {
             const j = JSON.parse(raw);
@@ -556,14 +712,10 @@
   }
 
   async function complete(body, signal, onDelta) {
-    const url = settings.baseUrl.trim().replace(/\/+$/, '') + '/chat/completions';
-    const res = await fetch(url, {
+    const res = await fetch(apiBase() + '/chat/completions', {
       method: 'POST',
       signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + settings.apiKey.trim(),
-      },
+      headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
       body: JSON.stringify({ ...body, stream: settings.stream }),
     });
     if (!res.ok) throw await httpError(res);
@@ -586,8 +738,7 @@
       }
       parser.push(dec.decode());
     } else {
-      // нативный HTTP-клиент (Capacitor) отдаёт ответ целиком
-      parser.push(await res.text());
+      parser.push(await res.text()); // нативный HTTP-клиент отдаёт ответ целиком
     }
     return parser.end();
   }
@@ -598,7 +749,6 @@
     const ctrl = new AbortController();
     abortCtrl = ctrl;
     const body = buildPayload(chat, assistant);
-    // Остановка работает даже если нижележащий клиент не поддерживает отмену
     const aborted = new Promise((_, reject) => {
       ctrl.signal.addEventListener('abort', () => {
         const err = new Error('aborted');
@@ -647,8 +797,8 @@
       autoResize(input);
       return;
     }
-    if (!settings.apiKey.trim()) {
-      toast('Укажите API-ключ в настройках');
+    if (!hasCredentials()) {
+      toast(isGiga() ? 'Укажите Client ID и Secret GigaChat в настройках' : 'Укажите API-ключ в настройках');
       openSettings();
       return;
     }
@@ -656,12 +806,16 @@
     const chat = activeChat() || newChat();
     const attachments = pending;
     pending = [];
+    const reply = replyDraft;
+    replyDraft = null;
     chat.model = currentModel();
-    chat.messages.push({ role: 'user', content: text, attachments, ts: Date.now() });
+    const user = { id: uid(), role: 'user', content: text, attachments, ts: Date.now() };
+    if (reply) user.replyTo = { id: reply.id, role: reply.role, quote: reply.quote };
+    chat.messages.push(user);
     if (chat.title === 'Новый чат') {
       chat.title = (text || attachments[0]?.name || 'Чат').slice(0, 60);
     }
-    const assistant = { role: 'assistant', content: '', model: chat.model, ts: Date.now() };
+    const assistant = newAssistant(chat);
     chat.messages.push(assistant);
     chat.updatedAt = Date.now();
 
@@ -673,18 +827,60 @@
     await generate(chat, assistant);
   }
 
-  function retry() {
+  // Перегенерировать ответ: удаляем его и всё после, генерируем заново
+  function regenerate(msgId) {
+    if (busy) return;
     const chat = activeChat();
-    if (busy || !chat) return;
-    const last = chat.messages[chat.messages.length - 1];
-    if (!last || last.role !== 'assistant') return;
-    chat.messages.pop();
+    if (!chat) return;
+    const idx = chat.messages.findIndex((m) => m.id === msgId);
+    if (idx < 0) return;
+    chat.messages = chat.messages.slice(0, idx);
     chat.model = currentModel();
-    const assistant = { role: 'assistant', content: '', model: chat.model, ts: Date.now() };
-    chat.messages.push(assistant);
+    const a = newAssistant(chat);
+    chat.messages.push(a);
     persistChats();
     renderAll(true);
-    generate(chat, assistant);
+    generate(chat, a);
+  }
+
+  // Сохранить правку сообщения пользователя и перегенерировать ответ
+  function saveEdit(msgId, text) {
+    if (busy) return;
+    const chat = activeChat();
+    if (!chat) return;
+    const idx = chat.messages.findIndex((m) => m.id === msgId);
+    if (idx < 0) return;
+    const m = chat.messages[idx];
+    const content = text.trim();
+    if (!content && !(m.attachments || []).length) {
+      toast('Сообщение не может быть пустым');
+      return;
+    }
+    m.content = content;
+    m.edited = true;
+    chat.messages = chat.messages.slice(0, idx + 1);
+    chat.model = currentModel();
+    const a = newAssistant(chat);
+    chat.messages.push(a);
+    editingId = null;
+    chat.updatedAt = Date.now();
+    persistChats();
+    renderAll(true);
+    generate(chat, a);
+  }
+
+  function setReplyDraft(msgId, quote) {
+    const chat = activeChat();
+    const m = chat?.messages.find((x) => x.id === msgId);
+    if (!m) return;
+    const text = (quote || m.content || '').trim();
+    if (!text) {
+      toast('Нечего цитировать');
+      return;
+    }
+    replyDraft = { id: m.id, role: m.role, quote: text.slice(0, 2000) };
+    renderReplyBar();
+    $('#input').focus();
   }
 
   function autoResize(el) {
@@ -696,31 +892,74 @@
     $('#sidebar').classList.remove('open');
   }
 
+  // Выделение текста внутри сообщения — показываем кнопку «Ответить на выделенное»
+  function checkSelection() {
+    const sel = window.getSelection();
+    const text = sel ? sel.toString().trim() : '';
+    const btn = $('#selBtn');
+    if (!text || !sel.rangeCount) {
+      btn.hidden = true;
+      return;
+    }
+    const anchor = sel.anchorNode;
+    const el = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement);
+    const row = el && el.closest ? el.closest('.msg[data-id]') : null;
+    if (!row || !$('#messages').contains(row) || row.querySelector('.edit-area')) {
+      btn.hidden = true;
+      return;
+    }
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    selectedQuote = text.slice(0, 2000);
+    selectedMsgId = row.dataset.id;
+    btn.style.top = Math.max(8, rect.top - 46) + 'px';
+    btn.style.left = Math.max(8, Math.min(window.innerWidth - 220, rect.left)) + 'px';
+    btn.hidden = false;
+  }
+
   // ============ настройки ============
   function openSettings() {
     const f = $('#settingsForm');
+    f.provider.value = settings.provider;
     f.baseUrl.value = settings.baseUrl;
     f.apiKey.value = settings.apiKey;
+    f.gigaClientId.value = settings.gigaClientId;
+    f.gigaSecret.value = settings.gigaSecret;
+    f.gigaScope.value = settings.gigaScope;
     f.model.value = settings.model;
     f.system.value = settings.system;
     f.temperature.value = settings.temperature;
     f.stream.checked = !!settings.stream;
     f.useMemory.checked = !!settings.useMemory;
+    f.allowFiles.checked = !!settings.allowFiles;
+    f.dataset.provider = settings.provider;
     $('#tempVal').textContent = settings.temperature;
     $('#fetchStatus').textContent = '';
     $('#settingsDialog').showModal();
   }
 
+  function readForm(f) {
+    const provider = f.provider.value === 'gigachat' ? 'gigachat' : 'ranvik';
+    return {
+      provider,
+      baseUrl: f.baseUrl.value.trim() || RANVIK_DEFAULT_URL,
+      apiKey: f.apiKey.value.trim(),
+      gigaClientId: f.gigaClientId.value.trim(),
+      gigaSecret: f.gigaSecret.value.trim(),
+      gigaScope: f.gigaScope.value,
+      model: f.model.value.trim(),
+      system: f.system.value,
+      temperature: Number(f.temperature.value),
+      stream: f.stream.checked,
+      useMemory: f.useMemory.checked,
+      allowFiles: f.allowFiles.checked,
+    };
+  }
+
   function onSettingsSubmit(e) {
     e.preventDefault();
-    const f = e.currentTarget;
-    settings.baseUrl = f.baseUrl.value.trim() || DEFAULT_SETTINGS.baseUrl;
-    settings.apiKey = f.apiKey.value.trim();
-    settings.model = f.model.value.trim() || DEFAULT_SETTINGS.model;
-    settings.system = f.system.value;
-    settings.temperature = Number(f.temperature.value);
-    settings.stream = f.stream.checked;
-    settings.useMemory = f.useMemory.checked;
+    const v = readForm(e.currentTarget);
+    Object.assign(settings, v);
+    settings.model = v.model || (v.provider === 'gigachat' ? 'GigaChat' : DEFAULT_SETTINGS.model);
     persistSettings();
     $('#settingsDialog').close();
     renderAll(true);
@@ -729,29 +968,24 @@
 
   async function fetchModels() {
     const f = $('#settingsForm');
-    const base = (f.baseUrl.value.trim() || DEFAULT_SETTINGS.baseUrl).replace(/\/+$/, '');
-    const key = f.apiKey.value.trim();
+    const cfg = { ...settings, ...readForm(f) };
     const status = $('#fetchStatus');
     status.textContent = 'Загрузка…';
     try {
-      const res = await fetch(base + '/models', { headers: { Authorization: 'Bearer ' + key } });
-      if (!res.ok) throw await httpError(res);
-      const j = await res.json();
-      const ids = (j.data || []).map((m) => m.id).filter(Boolean);
-      if (!ids.length) throw new Error('список пуст');
-      settings.modelList = ids.sort();
+      const ids = await listModels(cfg);
+      settings.modelLists[cfg.provider] = ids;
       persistSettings();
       status.textContent = `Загружено моделей: ${ids.length}`;
     } catch (e) {
-      status.textContent = 'Список не получен (' + e.message + '). Введите название модели вручную.';
+      status.textContent = 'Список не получен: ' + e.message + '. Введите название вручную.';
     }
   }
 
   function exportData() {
-    const { apiKey, ...safeSettings } = settings; // ключ в бэкап не попадает
+    const { apiKey, gigaSecret, ...safe } = settings; // секреты в бэкап не попадают
     const stamp = new Date().toISOString().slice(0, 10);
     download(`ranvik-chat-backup-${stamp}.json`, JSON.stringify({
-      version: 1, settings: safeSettings, chats, memory,
+      version: 2, settings: safe, chats, memory,
     }, null, 2));
   }
 
@@ -766,8 +1000,8 @@
       chats = data.chats;
       memory = Array.isArray(data.memory) ? data.memory : [];
       if (data.settings) {
-        const { apiKey, ...rest } = data.settings; // ключ из файла не берём
-        settings = { ...settings, ...rest };
+        const { apiKey, gigaSecret, ...rest } = data.settings; // секреты из файла не берём
+        settings = { ...settings, ...rest, modelLists: { ...settings.modelLists, ...(rest.modelLists || {}) } };
       }
       setActive(chats[0]?.id || null);
       persistChats();
@@ -858,7 +1092,6 @@
     const input = $('#input');
     input.addEventListener('input', () => autoResize(input));
     input.addEventListener('keydown', (e) => {
-      // Enter отправляет на ПК; на телефоне Enter — перенос строки
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) {
         e.preventDefault();
         send();
@@ -873,8 +1106,30 @@
       renderPending();
     };
 
+    $('#replyBar').onclick = (e) => {
+      if (!e.target.closest('[data-cancel-reply]')) return;
+      replyDraft = null;
+      renderReplyBar();
+    };
+
+    // Кнопка «Ответить на выделенное»
+    const selBtn = $('#selBtn');
+    selBtn.onclick = () => {
+      setReplyDraft(selectedMsgId, selectedQuote);
+      selBtn.hidden = true;
+      const sel = window.getSelection();
+      if (sel) sel.removeAllRanges();
+    };
+    document.addEventListener('mouseup', () => setTimeout(checkSelection, 0));
+    document.addEventListener('touchend', () => setTimeout(checkSelection, 200));
+    document.addEventListener('selectionchange', () => {
+      const sel = window.getSelection();
+      if (!sel || !sel.toString().trim()) selBtn.hidden = true;
+    });
+
     const sf = $('#settingsForm');
     sf.addEventListener('submit', onSettingsSubmit);
+    sf.provider.addEventListener('change', () => { sf.dataset.provider = sf.provider.value; });
     sf.temperature.addEventListener('input', (e) => { $('#tempVal').textContent = e.target.value; });
     $('#settingsCancel').onclick = () => $('#settingsDialog').close();
     $('#fetchModels').onclick = fetchModels;
@@ -884,26 +1139,46 @@
     $('#importFile').addEventListener('change', importData);
 
     $('#messages').onclick = (e) => {
-      const code = e.target.closest('[data-copy]');
-      if (code) {
-        copyText(code.closest('.code').querySelector('code').textContent);
+      const copyEl = e.target.closest('[data-copy]');
+      if (copyEl) {
+        copyText(copyEl.closest('.code').querySelector('code').textContent);
         return;
       }
       const btn = e.target.closest('[data-act]');
       if (!btn) return;
-      const chat = activeChat();
       const row = btn.closest('.msg');
-      if (!chat || !row) return;
-      const idx = Number(row.dataset.index);
-      const m = chat.messages[idx];
-      const act = btn.dataset.act;
-      if (act === 'copy' && m) copyText(m.content || '');
-      if (act === 'del' && m && !busy) {
-        chat.messages.splice(idx, 1);
-        persistChats();
-        renderAll(true);
+      const chat = activeChat();
+      if (!row || !chat) return;
+      const id = row.dataset.id;
+      const m = chat.messages.find((x) => x.id === id);
+      if (!m) return;
+      switch (btn.dataset.act) {
+        case 'copy': copyText(m.content || ''); break;
+        case 'reply': setReplyDraft(id, m.content); break;
+        case 'regen': regenerate(id); break;
+        case 'edit':
+          editingId = id;
+          renderMessages(true);
+          document.querySelector('.edit-area')?.focus();
+          break;
+        case 'cancel-edit':
+          editingId = null;
+          renderMessages(true);
+          break;
+        case 'save-edit': {
+          const ta = row.querySelector('.edit-area');
+          saveEdit(id, ta ? ta.value : m.content);
+          break;
+        }
+        case 'del':
+          if (busy) break;
+          chat.messages = chat.messages.filter((x) => x.id !== id);
+          persistChats();
+          renderAll(true);
+          break;
+        default:
+          break;
       }
-      if (act === 'retry') retry();
     };
 
     window.addEventListener('unhandledrejection', (e) => {
@@ -915,9 +1190,15 @@
   async function init() {
     bindUi();
     try {
-      settings = { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(LS_SETTINGS) || '{}') };
+      const stored = JSON.parse(localStorage.getItem(LS_SETTINGS) || '{}');
+      settings = { ...structuredClone(DEFAULT_SETTINGS), ...stored };
+      settings.modelLists = { ...structuredClone(DEFAULT_SETTINGS.modelLists), ...(stored.modelLists || {}) };
+      // миграция: раньше список моделей хранился одним полем
+      if (Array.isArray(stored.modelList) && stored.modelList.length) {
+        settings.modelLists.ranvik = stored.modelList;
+      }
     } catch {
-      settings = { ...DEFAULT_SETTINGS };
+      settings = structuredClone(DEFAULT_SETTINGS);
     }
     try {
       chats = (await kvGet('chats')) || [];
@@ -927,11 +1208,15 @@
       memory = [];
       toast('Не удалось открыть хранилище истории');
     }
+    // у старых сообщений могло не быть id
+    for (const c of chats) {
+      for (const m of c.messages) if (!m.id) m.id = uid();
+    }
     const saved = localStorage.getItem(LS_ACTIVE);
     setActive(chats.some((c) => c.id === saved) ? saved : (chats[0]?.id || null));
     renderAll(true);
     renderMemory();
-    if (!settings.apiKey) toast('Добавьте API-ключ в настройках, чтобы начать');
+    if (!hasCredentials()) toast('Добавьте ключ API в настройках, чтобы начать');
   }
 
   init();
