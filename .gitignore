@@ -1,6 +1,16 @@
-build/
-app/build/
-.gradle/
-.idea/
-local.properties
-*.iml
+node_modules/
+dist/
+*.apk
+*.aab
+
+# Android (генерируется Capacitor / Gradle)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/*.iml
+
+# Системные файлы
+.DS_Store
+Thumbs.db

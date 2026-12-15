@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data: blob:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Ranvik Chat</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside id="sidebar" class="sidebar">
+      <div class="sb-top">
+        <button id="newChat" class="primary">+ Новый чат</button>
+      </div>
+      <div id="chatList" class="chat-list"></div>
+      <div class="sb-bottom">
+        <button id="openMemory" class="ghost">Память</button>
+        <button id="openSettings" class="ghost">Настройки</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <button id="menuBtn" class="icon" aria-label="Меню">☰</button>
+        <input id="modelInput" class="model-input" list="modelList" placeholder="Название модели" autocomplete="off" spellcheck="false">
+        <datalist id="modelList"></datalist>
+        <span id="chatTitle" class="chat-title"></span>
+        <button id="deleteChat" class="icon" title="Удалить чат">🗑</button>
+      </header>
+
+      <section id="messages" class="messages"></section>
+
+      <footer class="composer">
+        <div id="pending" class="pending" hidden></div>
+        <div class="row">
+          <label class="attach" title="Прикрепить фото или файл">
+            📎
+            <input id="fileInput" type="file" multiple hidden>
+          </label>
+          <textarea id="input" rows="1" placeholder="Сообщение… (/запомни текст — сохранить в память)"></textarea>
+          <button id="sendBtn" class="primary">Отправить</button>
+          <button id="stopBtn" class="danger" hidden>Стоп</button>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <dialog id="settingsDialog">
+    <form id="settingsForm" class="form" method="dialog">
+      <h2>Настройки</h2>
+      <label>Адрес API
+        <input name="baseUrl" placeholder="https://api.ranvik.ru/v1" autocomplete="off" spellcheck="false">
+      </label>
+      <label>API-ключ
+        <input name="apiKey" type="password" placeholder="rk_live_..." autocomplete="off">
+      </label>
+      <label>Модель по умолчанию
+        <input name="model" list="modelList" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="row">
+        <button type="button" id="fetchModels" class="ghost">Загрузить список моделей</button>
+        <span id="fetchStatus" class="hint"></span>
+      </div>
+      <label>Системный промпт
+        <textarea name="system" rows="4"></textarea>
+      </label>
+      <label>Температура: <span id="tempVal"></span>
+        <input name="temperature" type="range" min="0" max="2" step="0.1">
+      </label>
+      <label class="check"><input name="stream" type="checkbox"> Печатать ответ по мере генерации</label>
+      <label class="check"><input name="useMemory" type="checkbox"> Учитывать память в ответах</label>
+      <div class="row">
+        <button type="button" id="exportBtn" class="ghost">Экспорт данных</button>
+        <button type="button" id="importBtn" class="ghost">Импорт данных</button>
+        <input id="importFile" type="file" accept="application/json" hidden>
+      </div>
+      <div class="actions">
+        <button type="button" id="settingsCancel" class="ghost">Отмена</button>
+        <button type="submit" class="primary">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="memoryDialog">
+    <div class="form">
+      <h2>Память</h2>
+      <p class="hint">Факты, которые ассистент учитывает во всех чатах. Добавить можно здесь или командой «/запомни …» в сообщении.</p>
+      <div class="row">
+        <input id="memText" placeholder="Например: я программист на Django">
+        <button id="memAdd" class="primary">Добавить</button>
+      </div>
+      <ul id="memList" class="mem-list"></ul>
+      <div class="actions">
+        <button id="memClose" class="ghost">Закрыть</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

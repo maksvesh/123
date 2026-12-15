@@ -1,0 +1,13 @@
+{
+  "appId": "ru.ranvik.chat",
+  "appName": "Ranvik Chat",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}
