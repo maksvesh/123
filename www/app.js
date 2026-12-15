@@ -122,7 +122,20 @@
     else localStorage.removeItem(LS_ACTIVE);
   }
   function currentModel() {
-    return $('#modelInput').value.trim() || settings.model;
+    return activeChat()?.model || settings.model;
+  }
+
+  // Выбор модели: сохраняем в настройки и в текущий чат
+  function setModel(v) {
+    const value = (v || '').trim() || DEFAULT_SETTINGS.model;
+    settings.model = value;
+    persistSettings();
+    const c = activeChat();
+    if (c) {
+      c.model = value;
+      persistChats();
+    }
+    renderHeader();
   }
 
   function newChat() {
@@ -167,8 +180,7 @@
   function renderHeader() {
     const c = activeChat();
     $('#chatTitle').textContent = c ? c.title : '';
-    const mi = $('#modelInput');
-    if (document.activeElement !== mi) mi.value = c ? c.model : settings.model;
+    $('#modelBtn').textContent = currentModel();
   }
 
   function renderSidebar() {
@@ -188,8 +200,34 @@
       </div>`).join('');
   }
 
-  function renderModelList() {
-    $('#modelList').innerHTML = settings.modelList.map((id) => `<option value="${esc(id)}"></option>`).join('');
+  // ============ выбор модели (окно со всем списком и поиском) ============
+  let pickerCallback = null;
+  let pickerCurrent = '';
+
+  function openModelPicker(current, callback) {
+    pickerCallback = callback;
+    pickerCurrent = current || '';
+    $('#modelSearch').value = '';
+    $('#modelCustom').value = '';
+    renderModelOptions();
+    $('#modelDialog').showModal();
+  }
+
+  function renderModelOptions() {
+    const q = $('#modelSearch').value.trim().toLowerCase();
+    const all = settings.modelList;
+    const list = q ? all.filter((id) => id.toLowerCase().includes(q)) : all;
+    $('#modelCount').textContent = `Показано ${list.length} из ${all.length}`;
+    $('#modelOptions').innerHTML = list.length
+      ? list.map((id) => `<li><button data-model="${esc(id)}" class="${id === pickerCurrent ? 'current' : ''}">${esc(id)}</button></li>`).join('')
+      : '<li class="hint pad">Ничего не найдено. Введите название ниже.</li>';
+  }
+
+  function pickerDone(value) {
+    const cb = pickerCallback;
+    pickerCallback = null;
+    $('#modelDialog').close();
+    if (cb) cb(value);
   }
 
   function renderMessages(force) {
@@ -703,7 +741,6 @@
       if (!ids.length) throw new Error('список пуст');
       settings.modelList = ids.sort();
       persistSettings();
-      renderModelList();
       status.textContent = `Загружено моделей: ${ids.length}`;
     } catch (e) {
       status.textContent = 'Список не получен (' + e.message + '). Введите название модели вручную.';
@@ -736,7 +773,6 @@
       persistChats();
       persistMemory();
       persistSettings();
-      renderModelList();
       renderAll(true);
       renderMemory();
       toast('Данные импортированы');
@@ -781,17 +817,39 @@
 
     $('#deleteChat').onclick = () => { if (activeId) deleteChat(activeId); };
 
-    const modelInput = $('#modelInput');
-    modelInput.addEventListener('change', () => {
-      const v = modelInput.value.trim() || DEFAULT_SETTINGS.model;
-      modelInput.value = v;
-      settings.model = v;
-      persistSettings();
-      const c = activeChat();
-      if (c) {
-        c.model = v;
-        persistChats();
-      }
+    $('#modelBtn').onclick = () => openModelPicker(currentModel(), setModel);
+    $('#modelSearch').addEventListener('input', renderModelOptions);
+    $('#modelOptions').onclick = (e) => {
+      const b = e.target.closest('[data-model]');
+      if (b) pickerDone(b.dataset.model);
+    };
+    $('#modelUse').onclick = () => {
+      const v = $('#modelCustom').value.trim();
+      if (v) pickerDone(v);
+    };
+    $('#modelCustom').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); $('#modelUse').click(); }
+    });
+    $('#modelClose').onclick = () => { pickerCallback = null; $('#modelDialog').close(); };
+
+    // Свайп влево по списку чатов закрывает его; тап по основной области тоже
+    const sidebar = $('#sidebar');
+    let touchX = null;
+    let touchY = null;
+    sidebar.addEventListener('touchstart', (e) => {
+      touchX = e.touches[0].clientX;
+      touchY = e.touches[0].clientY;
+    }, { passive: true });
+    sidebar.addEventListener('touchend', (e) => {
+      if (touchX === null) return;
+      const dx = e.changedTouches[0].clientX - touchX;
+      const dy = e.changedTouches[0].clientY - touchY;
+      touchX = null;
+      if (dx < -60 && Math.abs(dy) < 50) closeSidebar();
+    });
+    $('.main').addEventListener('click', (e) => {
+      if (e.target.closest('#menuBtn')) return;
+      if (sidebar.classList.contains('open')) closeSidebar();
     });
 
     $('#sendBtn').onclick = send;
@@ -820,6 +878,7 @@
     sf.temperature.addEventListener('input', (e) => { $('#tempVal').textContent = e.target.value; });
     $('#settingsCancel').onclick = () => $('#settingsDialog').close();
     $('#fetchModels').onclick = fetchModels;
+    $('#pickModel').onclick = () => openModelPicker(sf.model.value, (v) => { sf.model.value = v; });
     $('#exportBtn').onclick = exportData;
     $('#importBtn').onclick = () => $('#importFile').click();
     $('#importFile').addEventListener('change', importData);
@@ -870,8 +929,6 @@
     }
     const saved = localStorage.getItem(LS_ACTIVE);
     setActive(chats.some((c) => c.id === saved) ? saved : (chats[0]?.id || null));
-    $('#modelInput').value = settings.model;
-    renderModelList();
     renderAll(true);
     renderMemory();
     if (!settings.apiKey) toast('Добавьте API-ключ в настройках, чтобы начать');

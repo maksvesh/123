@@ -108,7 +108,40 @@ input, textarea {
   background: var(--panel);
 }
 #menuBtn { display: none; }
-.model-input { max-width: 320px; }
+.model-btn {
+  max-width: 320px;
+  flex-shrink: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: ui-monospace, Consolas, Menlo, monospace;
+  font-size: 14px;
+  padding: 7px 10px;
+}
+.model-field { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.model-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 50vh;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.model-list li button {
+  width: 100%;
+  text-align: left;
+  border: none;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  font-family: ui-monospace, Consolas, Menlo, monospace;
+  font-size: 14px;
+  padding: 10px 12px;
+}
+.model-list li button.current { color: var(--accent); font-weight: 600; }
+.model-list li:last-child button { border-bottom: none; }
 .chat-title {
   flex: 1;
   min-width: 0;
@@ -298,7 +331,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .4); }
     box-shadow: 0 0 20px rgba(0, 0, 0, .3);
   }
   .sidebar.open { transform: none; }
-  .model-input { max-width: 170px; }
+  .model-btn { max-width: 170px; }
   .chat-title { display: none; }
   .form { min-width: 0; width: 88vw; }
   .messages { padding: 10px; }

@@ -24,8 +24,7 @@
     <main class="main">
       <header class="topbar">
         <button id="menuBtn" class="icon" aria-label="Меню">☰</button>
-        <input id="modelInput" class="model-input" list="modelList" placeholder="Название модели" autocomplete="off" spellcheck="false">
-        <datalist id="modelList"></datalist>
+        <button id="modelBtn" class="model-btn" title="Выбрать модель"></button>
         <span id="chatTitle" class="chat-title"></span>
         <button id="deleteChat" class="icon" title="Удалить чат">🗑</button>
       </header>
@@ -56,9 +55,13 @@
       <label>API-ключ
         <input name="apiKey" type="password" placeholder="rk_live_..." autocomplete="off">
       </label>
-      <label>Модель по умолчанию
-        <input name="model" list="modelList" autocomplete="off" spellcheck="false">
-      </label>
+      <div class="model-field">
+        <span>Модель по умолчанию</span>
+        <div class="row">
+          <input name="model" autocomplete="off" spellcheck="false">
+          <button type="button" id="pickModel" class="ghost">Выбрать из списка</button>
+        </div>
+      </div>
       <div class="row">
         <button type="button" id="fetchModels" class="ghost">Загрузить список моделей</button>
         <span id="fetchStatus" class="hint"></span>
@@ -81,6 +84,22 @@
         <button type="submit" class="primary">Сохранить</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="modelDialog">
+    <div class="form">
+      <h2>Выбор модели</h2>
+      <input id="modelSearch" placeholder="Поиск по названию" autocomplete="off" spellcheck="false">
+      <div id="modelCount" class="hint"></div>
+      <ul id="modelOptions" class="model-list"></ul>
+      <div class="row">
+        <input id="modelCustom" placeholder="Или введите название модели вручную" autocomplete="off" spellcheck="false">
+        <button id="modelUse" class="primary">Использовать</button>
+      </div>
+      <div class="actions">
+        <button id="modelClose" class="ghost">Закрыть</button>
+      </div>
+    </div>
   </dialog>
 
   <dialog id="memoryDialog">
