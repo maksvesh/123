@@ -1717,6 +1717,25 @@
   const LS_SKIP_BUILD = 'rc.skipBuild';
   let updateInfo = null;
 
+  // Плашка обновления поверх окон: пока открыто модальное окно, остальная страница недоступна (inert),
+  // поэтому плашку переносим внутрь самого верхнего открытого окна. Когда окно закрывается — возвращаем.
+  function placeUpdateBar() {
+    const bar = $('#updateBar');
+    const opened = [...document.querySelectorAll('dialog[open]')];
+    const host = opened.length ? opened[opened.length - 1] : document.body;
+    if (bar.parentElement !== host) host.appendChild(bar);
+  }
+  function setUpdateBar(on) {
+    $('#updateBar').hidden = !on;
+    placeUpdateBar();
+  }
+  const nativeShowModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () {
+    nativeShowModal.call(this);
+    placeUpdateBar();
+  };
+  document.querySelectorAll('dialog').forEach((d) => d.addEventListener('close', placeUpdateBar));
+
   async function checkUpdate({ silent = false } = {}) {
     const current = Number(window.RANVIK_BUILD) || 0;
     if (!current) {
@@ -1737,7 +1756,7 @@
       if (silent && localStorage.getItem(LS_SKIP_BUILD) === String(build)) return;
       updateInfo = { build, url: asset.browser_download_url };
       $('#updateText').textContent = `Доступна новая версия (сборка ${build})`;
-      $('#updateBar').hidden = false;
+      setUpdateBar(true);
     } catch (e) {
       if (!silent) toast('Не удалось проверить обновления: ' + errText(e));
     }
@@ -1955,7 +1974,7 @@
     $('#updateNow').onclick = applyUpdate;
     $('#updateLater').onclick = () => {
       if (updateInfo) localStorage.setItem(LS_SKIP_BUILD, String(updateInfo.build));
-      $('#updateBar').hidden = true;
+      setUpdateBar(false);
     };
     setTimeout(() => checkUpdate({ silent: true }), 3000);
     // Файлы от модели: «Открыть» показывает содержимое в приложении, «Скачать» на Android сохраняет нативно
