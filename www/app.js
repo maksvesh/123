@@ -1351,6 +1351,18 @@
     $('#transferClose').onclick = () => { cancelReceive(); $('#transferDialog').close(); };
     $('#transferDialog').addEventListener('close', cancelReceive);
 
+    // Окна закрываются кликом вне их области, как и клавишей Esc.
+    // detail === 0 — клик с клавиатуры (Enter/пробел), координаты у него нулевые, его пропускаем.
+    document.querySelectorAll('dialog').forEach((d) => {
+      d.addEventListener('click', (e) => {
+        if (e.detail === 0) return;
+        const r = d.getBoundingClientRect();
+        const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+        if (!inside) d.close();
+      });
+    });
+    $('#modelDialog').addEventListener('close', () => { pickerCallback = null; });
+
     $('#messages').onclick = (e) => {
       const copyEl = e.target.closest('[data-copy]');
       if (copyEl) {
