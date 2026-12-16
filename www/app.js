@@ -111,9 +111,13 @@
   function openFile(name, href, lang) {
     const m = dataUrlParts(href);
     if (!m) { toast('Файл повреждён'); return; }
-    openedFile = { name, href, lang: lang || '' };
-    const isPy = /^(python|py)$/i.test(lang || '');
-    $('#fileRun').hidden = !isPy;
+    const ext = ((/\.([a-z0-9]+)$/i.exec(name) || [])[1] || '').toLowerCase();
+    const langKey = (lang || ext || '').toLowerCase();
+    const isPy = /^(python|py)$/.test(langKey);
+    const isWeb = /^(html?|css|js|javascript|svg)$/.test(langKey);
+    openedFile = { name, href, lang: langKey, text: '' };
+    $('#fileRun').hidden = !(isPy || isWeb);
+    $('#fileRun').textContent = isPy ? '▶ Запустить' : '▶ Открыть';
     $('#fileRunWrap').hidden = true;
     $('#fileRunText').textContent = '';
     $('#fileRunImgs').innerHTML = '';
@@ -128,7 +132,8 @@
       img.alt = name;
     } else {
       const bytes = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
-      $('#fileText').textContent = new TextDecoder().decode(bytes);
+      openedFile.text = new TextDecoder().decode(bytes);
+      $('#fileText').textContent = openedFile.text;
     }
     $('#fileFolder').hidden = !BT;
     $('#fileDialog').showModal();
@@ -1992,7 +1997,9 @@
     };
     $('#fileClose').onclick = () => $('#fileDialog').close();
     $('#fileRun').onclick = () => {
-      if (openedFile) runCode($('#fileText').textContent, { dialog: true });
+      if (!openedFile) return;
+      if (/^(python|py)$/.test(openedFile.lang)) runCode(openedFile.text, { dialog: true });
+      else openPreview(openedFile.lang, openedFile.text);
     };
     $('#fileDialog').addEventListener('close', () => {
       const img = $('#fileImage');
