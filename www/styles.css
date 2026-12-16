@@ -472,3 +472,8 @@ select {
 .code-btns { display: flex; gap: 6px; }
 .code-head .code-btns button { padding: 2px 8px; font-size: 12px; }
 .run-out { margin: 0; padding: 10px; background: var(--code); color: #d1d5db; border-top: 1px solid var(--border); font-family: ui-monospace, Consolas, Menlo, monospace; font-size: 13px; white-space: pre-wrap; word-break: break-word; max-height: 300px; overflow: auto; }
+.web-dialog { width: min(96vw, 900px); height: 82vh; max-height: 82vh; padding: 0; border: 1px solid var(--border); border-radius: 12px; display: flex; flex-direction: column; }
+.web-dialog[open] { display: flex; flex-direction: column; }
+.web-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.web-dialog iframe { flex: 1; width: 100%; border: 0; background: #fff; min-height: 0; }
+.web-log { margin: 0; padding: 8px 12px; max-height: 120px; overflow: auto; font-family: ui-monospace, Consolas, Menlo, monospace; font-size: 12px; border-top: 1px solid var(--border); white-space: pre-wrap; }

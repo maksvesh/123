@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Песочница предпросмотра HTML/CSS/JS. Открыта без доступа к данным приложения (sandbox="allow-scripts"),
+     сетевые запросы из страницы запрещены (connect-src 'none'). -->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: https:; font-src data: https:; media-src data: https:; connect-src 'none'">
+<title>Предпросмотр</title>
+</head>
+<body>
+<script>
+  // Перехват console и ошибок: сообщения уходят в приложение, в панель «Консоль»
+  const LOGGER = "<script>(function(){" +
+    "var p=function(t){parent.postMessage({type:'log',text:t},'*')};" +
+    "var f=function(a){return Array.prototype.map.call(a,function(x){try{return typeof x==='string'?x:JSON.stringify(x)}catch(e){return String(x)}}).join(' ')};" +
+    "['log','info','warn','error'].forEach(function(k){var o=console[k];console[k]=function(){p((k==='log'||k==='info'?'':k.toUpperCase()+': ')+f(arguments));if(o)o.apply(console,arguments)}});" +
+    "window.addEventListener('error',function(e){p('Ошибка: '+e.message)});" +
+    "})();<\/script>";
+
+  window.addEventListener('message', (e) => {
+    if (e.source !== parent || !e.data || typeof e.data.code !== 'string') return;
+    const code = e.data.code;
+    let body;
+    if (e.data.kind === 'css') {
+      body = '<style>' + code.replace(/<\/style/gi, '<\\/style') + '</style>';
+    } else if (e.data.kind === 'js') {
+      body = LOGGER + '<script>' + code.replace(/<\/script/gi, '<\\/script') + '<\/script>';
+    } else {
+      body = LOGGER + code;
+    }
+    document.open();
+    document.write(body);
+    document.close();
+  });
+
+  parent.postMessage({ type: 'ready' }, '*');
+</script>
+</body>
+</html>

@@ -653,16 +653,41 @@
     }
   });
 
+  // Предпросмотр HTML/CSS/JS в песочнице webrunner.html (открывается в диалоге)
+  let webPending = null;
+  function openPreview(lang, code) {
+    const kind = /^css$/i.test(lang) ? 'css' : /^(js|javascript)$/i.test(lang) ? 'js' : 'html';
+    webPending = { kind, code };
+    $('#webTitle').textContent = kind === 'html' ? 'HTML' : kind.toUpperCase();
+    $('#webLog').textContent = '';
+    $('#webFrame').src = 'webrunner.html';
+    $('#webDialog').showModal();
+  }
+  window.addEventListener('message', (e) => {
+    const wf = $('#webFrame');
+    if (!wf || e.source !== wf.contentWindow || !e.data) return;
+    if (e.data.type === 'ready' && webPending) {
+      wf.contentWindow.postMessage({ kind: webPending.kind, code: webPending.code }, '*');
+    } else if (e.data.type === 'log') {
+      const log = $('#webLog');
+      log.textContent += e.data.text + '\n';
+      log.hidden = false;
+    }
+  });
+
   function codeBlock(lang, code) {
     if (/^file:/i.test(lang)) return fileCard(lang.slice(5), code);
     if (/^ask$/i.test(lang)) return askCard(code);
     const isPy = /^(python|py)$/i.test(lang);
+    const isWeb = /^(html?|css|js|javascript)$/i.test(lang);
     const rec = isPy ? runOutputs.get(code) : null;
-    const runBtn = isPy ? `<button data-run ${runCurrent ? 'disabled' : ''}>▶ Запустить</button>` : '';
+    let runBtn = '';
+    if (isPy) runBtn = `<button data-run ${runCurrent ? 'disabled' : ''}>▶ Запустить</button>`;
+    if (isWeb) runBtn = '<button data-preview>▶ Открыть</button>';
     const out = rec
       ? `<pre class="run-out">${esc(rec.text || (rec.state === 'running' ? 'Выполняется…' : '(нет вывода)'))}</pre>`
       : '';
-    return `<div class="code">
+    return `<div class="code" data-lang="${esc(lang)}">
       <div class="code-head"><span>${esc(lang || 'code')}</span><span class="code-btns">${runBtn}<button data-copy>Копировать</button></span></div>
       <pre><code>${esc(code)}</code></pre>${out}
     </div>`;
@@ -1882,11 +1907,22 @@
       });
     });
     $('#modelDialog').addEventListener('close', () => { pickerCallback = null; });
+    $('#webClose').onclick = () => $('#webDialog').close();
+    $('#webDialog').addEventListener('close', () => {
+      webPending = null;
+      $('#webFrame').src = 'about:blank';
+    });
 
     $('#messages').onclick = (e) => {
       const copyEl = e.target.closest('[data-copy]');
       if (copyEl) {
         copyText(copyEl.closest('.code').querySelector('code').textContent);
+        return;
+      }
+      const pvEl = e.target.closest('[data-preview]');
+      if (pvEl) {
+        const block = pvEl.closest('.code');
+        openPreview(block.dataset.lang, block.querySelector('code').textContent);
         return;
       }
       const runEl = e.target.closest('[data-run]');
