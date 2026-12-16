@@ -442,3 +442,9 @@ select {
   .form { min-width: 0; width: 88vw; }
   .messages { padding: 10px; }
 }
+
+/* перенос чатов: список с выбором */
+.xfer-list { display: flex; flex-direction: column; gap: 6px; max-height: 30vh; overflow: auto; }
+.xfer-list label.check { align-items: flex-start; }
+.xfer-list button { text-align: left; }
+#xferPreview p { margin: 0; }

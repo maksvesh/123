@@ -1,0 +1,259 @@
+package ru.ranvik.chat;
+
+import android.Manifest;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothServerSocket;
+import android.bluetooth.BluetoothSocket;
+import android.content.ClipData;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+
+import androidx.core.content.FileProvider;
+
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.Closeable;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Перенос чатов: системная отправка файла и прямое соединение по Bluetooth (RFCOMM).
+ * Оба телефона должны быть сопряжены в системных настройках Bluetooth.
+ * Протокол: отправитель шлёт 4 байта длины и UTF-8 JSON; получатель отвечает байтом 1.
+ */
+@CapacitorPlugin(
+    name = "RanvikBluetooth",
+    permissions = {
+        @Permission(strings = {Manifest.permission.BLUETOOTH_CONNECT}, alias = "bluetooth")
+    }
+)
+public class RanvikBluetoothPlugin extends Plugin {
+
+    private static final UUID APP_UUID = UUID.fromString("6f1b3c2e-8d4a-4f7b-9e21-5c0a7d3e9b14");
+    private static final String SERVICE_NAME = "Ranvik Chat";
+    private static final int MAX_BYTES = 200 * 1024 * 1024;
+    private static final String NO_PERM = "Нет разрешения на Bluetooth. Разрешите его в настройках приложения.";
+
+    private volatile BluetoothServerSocket serverSocket;
+    private volatile boolean cancelled;
+
+    private boolean needsRuntimePermission() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+    }
+
+    private boolean hasBtPermission() {
+        return !needsRuntimePermission() || getPermissionState("bluetooth") == PermissionState.GRANTED;
+    }
+
+    @PluginMethod
+    public void requestBluetooth(PluginCall call) {
+        if (!needsRuntimePermission() || hasBtPermission()) {
+            call.resolve();
+            return;
+        }
+        requestPermissionForAlias("bluetooth", call, "bluetoothPermsCallback");
+    }
+
+    @PermissionCallback
+    private void bluetoothPermsCallback(PluginCall call) {
+        if (hasBtPermission()) call.resolve();
+        else call.reject(NO_PERM);
+    }
+
+    /** Системное окно «Поделиться» с файлом чатов (Bluetooth, почта, мессенджеры). */
+    @PluginMethod
+    public void shareFile(PluginCall call) {
+        String name = call.getString("name", "ranvik-chat.json");
+        String data = call.getString("data");
+        if (data == null) {
+            call.reject("Нет данных для отправки");
+            return;
+        }
+        try {
+            File dir = new File(getContext().getCacheDir(), "exports");
+            dir.mkdirs();
+            File file = new File(dir, name.replaceAll("[^A-Za-z0-9._-]", "_"));
+            try (OutputStream out = new FileOutputStream(file)) {
+                out.write(data.getBytes(StandardCharsets.UTF_8));
+            }
+            Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("application/json");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.setClipData(ClipData.newRawUri("", uri));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            getActivity().startActivity(Intent.createChooser(send, "Отправить чаты"));
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Не удалось подготовить файл: " + e.getMessage());
+        }
+    }
+
+    /** Сопряжённые устройства для прямой отправки. */
+    @PluginMethod
+    public void listPaired(PluginCall call) {
+        if (!hasBtPermission()) {
+            call.reject(NO_PERM);
+            return;
+        }
+        BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+        if (adapter == null) {
+            call.reject("На этом устройстве нет Bluetooth");
+            return;
+        }
+        if (!adapter.isEnabled()) {
+            call.reject("Включите Bluetooth");
+            return;
+        }
+        JSArray list = new JSArray();
+        try {
+            Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+            for (BluetoothDevice d : bonded) {
+                JSObject o = new JSObject();
+                String name = d.getName();
+                o.put("name", name == null ? d.getAddress() : name);
+                o.put("address", d.getAddress());
+                list.put(o);
+            }
+        } catch (SecurityException e) {
+            call.reject(NO_PERM);
+            return;
+        }
+        JSObject ret = new JSObject();
+        ret.put("devices", list);
+        call.resolve(ret);
+    }
+
+    /** Отправка данных выбранному сопряжённому устройству. */
+    @PluginMethod
+    public void send(PluginCall call) {
+        String address = call.getString("address");
+        String data = call.getString("data");
+        if (address == null || data == null) {
+            call.reject("Не указано устройство или данные");
+            return;
+        }
+        if (!hasBtPermission()) {
+            call.reject(NO_PERM);
+            return;
+        }
+        getBridge().execute(() -> {
+            BluetoothSocket socket = null;
+            try {
+                BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                if (adapter == null || !adapter.isEnabled()) throw new IOException("Bluetooth выключен");
+                adapter.cancelDiscovery();
+                BluetoothDevice device = adapter.getRemoteDevice(address);
+                socket = device.createRfcommSocketToServiceRecord(APP_UUID);
+                socket.connect();
+
+                byte[] bytes = data.getBytes(StandardCharsets.UTF_8);
+                DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
+                out.writeInt(bytes.length);
+                out.write(bytes);
+                out.flush();
+
+                DataInputStream in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
+                if (in.readByte() != 1) throw new IOException("получатель не подтвердил приём");
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("Отправка не удалась: " + e.getMessage());
+            } finally {
+                closeQuietly(socket);
+            }
+        });
+    }
+
+    /** Ожидание одного входящего подключения и приём данных. */
+    @PluginMethod
+    public void receive(PluginCall call) {
+        if (!hasBtPermission()) {
+            call.reject(NO_PERM);
+            return;
+        }
+        BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+        if (adapter == null || !adapter.isEnabled()) {
+            call.reject("Включите Bluetooth");
+            return;
+        }
+        if (serverSocket != null) {
+            call.reject("Приём уже запущен");
+            return;
+        }
+        cancelled = false;
+        getBridge().execute(() -> {
+            BluetoothSocket socket = null;
+            try {
+                serverSocket = adapter.listenUsingRfcommWithServiceRecord(SERVICE_NAME, APP_UUID);
+                socket = serverSocket.accept();
+                closeServer();
+
+                DataInputStream in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
+                int len = in.readInt();
+                if (len <= 0 || len > MAX_BYTES) throw new IOException("неверный размер данных");
+                byte[] bytes = new byte[len];
+                in.readFully(bytes);
+
+                DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+                out.writeByte(1);
+                out.flush();
+
+                String from;
+                try {
+                    from = socket.getRemoteDevice().getName();
+                } catch (SecurityException e) {
+                    from = null;
+                }
+                JSObject ret = new JSObject();
+                ret.put("data", new String(bytes, StandardCharsets.UTF_8));
+                ret.put("from", from == null ? "" : from);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject(cancelled ? "Приём отменён" : "Приём не удался: " + e.getMessage());
+            } finally {
+                closeQuietly(socket);
+                closeServer();
+            }
+        });
+    }
+
+    @PluginMethod
+    public void cancelReceive(PluginCall call) {
+        cancelled = true;
+        closeServer();
+        call.resolve();
+    }
+
+    private void closeServer() {
+        BluetoothServerSocket s = serverSocket;
+        serverSocket = null;
+        closeQuietly(s);
+    }
+
+    private static void closeQuietly(Closeable c) {
+        if (c == null) return;
+        try {
+            c.close();
+        } catch (IOException ignored) {
+        }
+    }
+}

@@ -107,9 +107,8 @@
       <label class="check"><input name="useMemory" type="checkbox"> Учитывать память в ответах</label>
       <label class="check"><input name="allowFiles" type="checkbox"> Разрешить модели отправлять файлы</label>
       <div class="row">
-        <button type="button" id="exportBtn" class="ghost">Экспорт данных</button>
-        <button type="button" id="importBtn" class="ghost">Импорт данных</button>
-        <input id="importFile" type="file" accept="application/json" hidden>
+        <button type="button" id="transferBtn" class="ghost">Перенос чатов</button>
+        <input id="importFile" type="file" accept=".json,application/json" hidden>
       </div>
       <div class="account-box">
         <span id="accountInfo" class="hint"></span>
@@ -126,6 +125,44 @@
     </form>
   </dialog>
 
+  <dialog id="transferDialog">
+    <div class="form">
+      <h2>Перенос чатов</h2>
+      <h3>Отправить</h3>
+      <div class="row">
+        <button type="button" id="xferAll" class="ghost">Выбрать все чаты</button>
+      </div>
+      <div id="xferChats" class="xfer-list"></div>
+      <label class="check"><input id="xferMemory" type="checkbox" checked> Память</label>
+      <label class="check"><input id="xferSettings" type="checkbox"> Настройки (без ключей API)</label>
+      <div class="row">
+        <button type="button" id="xferSave">Сохранить файл</button>
+        <button type="button" id="xferShare" class="ghost" hidden>Отправить через Bluetooth и др.</button>
+        <button type="button" id="xferDirect" class="ghost" hidden>Отправить напрямую по Bluetooth</button>
+      </div>
+      <div id="xferDevices" class="xfer-list" hidden></div>
+      <div id="xferHint" class="hint" hidden>На компьютере чаты сохраняются файлом. Чтобы передать его по Bluetooth, отправьте файл через «Отправку файлов по Bluetooth» Windows.</div>
+
+      <h3>Получить</h3>
+      <div class="row">
+        <button type="button" id="xferPickFile" class="ghost">Загрузить файл</button>
+        <button type="button" id="xferReceive" class="ghost" hidden>Принять по Bluetooth</button>
+        <button type="button" id="xferCancelRecv" class="ghost" hidden>Отменить приём</button>
+      </div>
+      <div id="xferPreview" hidden>
+        <p id="impSummary" class="hint"></p>
+        <label id="impSettingsRow" class="check"><input id="impSettings" type="checkbox"> Загрузить настройки из файла</label>
+        <div class="row">
+          <button type="button" id="impConfirm">Импортировать</button>
+          <button type="button" id="impCancel" class="ghost">Отмена</button>
+        </div>
+      </div>
+      <div id="xferStatus" class="hint"></div>
+      <div class="row">
+        <button type="button" id="transferClose" class="ghost">Закрыть</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="modelDialog">
     <div class="form">
       <h2>Выбор модели</h2>

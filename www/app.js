@@ -989,38 +989,207 @@
     }
   }
 
-  function exportData() {
-    const { apiKey, gigaSecret, ...safe } = settings; // секреты в бэкап не попадают
-    const stamp = new Date().toISOString().slice(0, 10);
-    download(`ranvik-chat-backup-${stamp}.json`, JSON.stringify({
-      version: 2, settings: safe, chats, memory,
-    }, null, 2));
+  // ============ перенос чатов (файл, системная отправка, Bluetooth) ============
+  // Нативный мост доступен только в Android-сборке (Capacitor). В Electron его нет.
+  const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  const BT = NATIVE && window.Capacitor.Plugins ? window.Capacitor.Plugins.RanvikBluetooth : null;
+  let pendingImport = null;
+
+  const errText = (e) => (e && e.message) || String(e);
+  const selectedChatIds = () => [...document.querySelectorAll('#xferChats input:checked')].map((i) => i.value);
+  const exportName = () => `ranvik-chat-${new Date().toISOString().slice(0, 10)}.json`;
+
+  // Формат переноса: выбранные чаты, память и (по желанию) настройки без ключей API.
+  function buildTransfer() {
+    const ids = selectedChatIds();
+    const withMemory = $('#xferMemory').checked;
+    const withSettings = $('#xferSettings').checked;
+    if (!ids.length && !withMemory && !withSettings) {
+      toast('Выберите, что перенести');
+      return null;
+    }
+    const payload = {
+      format: 'ranvik-transfer',
+      version: 3,
+      exportedAt: Date.now(),
+      chats: chats.filter((c) => ids.includes(c.id)),
+    };
+    if (withMemory) payload.memory = memory;
+    if (withSettings) {
+      const { apiKey, gigaSecret, ...safe } = settings;
+      payload.settings = safe;
+    }
+    return JSON.stringify(payload);
   }
 
-  async function importData(e) {
-    const file = e.target.files[0];
-    e.target.value = '';
-    if (!file) return;
+  function renderExportList() {
+    const box = $('#xferChats');
+    const sorted = [...chats].sort((a, b) => b.updatedAt - a.updatedAt);
+    box.innerHTML = sorted.length
+      ? sorted.map((c) => `<label class="check"><input type="checkbox" value="${esc(c.id)}" checked>
+          <span>${esc(c.title)} <span class="hint">· сообщений: ${c.messages.length}</span></span></label>`).join('')
+      : '<div class="hint">Чатов пока нет</div>';
+  }
+
+  function setXferStatus(text) {
+    $('#xferStatus').textContent = text;
+  }
+
+  function saveTransferFile() {
+    const text = buildTransfer();
+    if (!text) return;
+    download(exportName(), text);
+    toast('Файл сохранён');
+  }
+
+  // Android: системное окно «Поделиться» (Bluetooth, почта, мессенджеры и т.д.).
+  async function shareTransferFile() {
+    const text = buildTransfer();
+    if (!text) return;
     try {
-      const data = JSON.parse(await file.text());
-      if (!Array.isArray(data.chats)) throw new Error('неверный формат файла');
-      if (!confirm('Импорт заменит текущие чаты и память. Продолжить?')) return;
-      chats = data.chats;
-      memory = Array.isArray(data.memory) ? data.memory : [];
-      if (data.settings) {
-        const { apiKey, gigaSecret, ...rest } = data.settings; // секреты из файла не берём
-        settings = { ...settings, ...rest, modelLists: { ...settings.modelLists, ...(rest.modelLists || {}) } };
-      }
-      setActive(chats[0]?.id || null);
-      persistChats();
-      persistMemory();
-      persistSettings();
-      renderAll(true);
-      renderMemory();
-      toast('Данные импортированы');
-    } catch (err) {
-      toast('Импорт не удался: ' + err.message);
+      await BT.shareFile({ name: exportName(), data: text });
+    } catch (e) {
+      setXferStatus('Не удалось отправить: ' + errText(e));
     }
+  }
+
+  // Android: прямое соединение по Bluetooth с сопряжённым устройством.
+  async function showPairedDevices() {
+    const list = $('#xferDevices');
+    list.hidden = false;
+    list.innerHTML = '<div class="hint">Поиск сопряжённых устройств…</div>';
+    try {
+      await BT.requestBluetooth();
+      const { devices } = await BT.listPaired();
+      if (!devices.length) {
+        list.innerHTML = '<div class="hint">Нет сопряжённых устройств. Сначала сопрягите телефоны в настройках Bluetooth.</div>';
+        return;
+      }
+      list.innerHTML = '';
+      for (const d of devices) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ghost';
+        b.textContent = `${d.name}`;
+        b.onclick = () => sendDirect(d);
+        list.appendChild(b);
+      }
+    } catch (e) {
+      list.innerHTML = `<div class="hint">${esc(errText(e))}</div>`;
+    }
+  }
+
+  async function sendDirect(device) {
+    const text = buildTransfer();
+    if (!text) return;
+    setXferStatus(`Отправка на «${device.name}»…`);
+    try {
+      await BT.send({ address: device.address, data: text });
+      setXferStatus(`Отправлено на «${device.name}»`);
+    } catch (e) {
+      setXferStatus(errText(e));
+    }
+  }
+
+  async function receiveDirect() {
+    $('#xferReceive').hidden = true;
+    $('#xferCancelRecv').hidden = false;
+    setXferStatus('Ожидание отправителя… Включите Bluetooth и отправьте чаты с другого устройства.');
+    try {
+      await BT.requestBluetooth();
+      const res = await BT.receive({});
+      setXferStatus(`Получено от «${res.from || 'устройства'}»`);
+      showImportPreview(res.data, 'по Bluetooth');
+    } catch (e) {
+      setXferStatus(errText(e));
+    } finally {
+      $('#xferReceive').hidden = false;
+      $('#xferCancelRecv').hidden = true;
+    }
+  }
+
+  async function cancelReceive() {
+    try { await BT.cancelReceive(); } catch { /* уже закрыто */ }
+  }
+
+  // Общий импорт: читаем файл или данные по Bluetooth и показываем, что изменится.
+  function showImportPreview(text, source) {
+    let data;
+    try {
+      data = JSON.parse(text);
+      if (!data || !Array.isArray(data.chats)) throw new Error('неверный формат файла');
+    } catch (e) {
+      setXferStatus('Импорт не удался: ' + errText(e));
+      return;
+    }
+    const incoming = data.chats.filter((c) => c && c.id && Array.isArray(c.messages));
+    const byId = new Map(chats.map((c) => [c.id, c]));
+    let added = 0, updated = 0, same = 0;
+    for (const c of incoming) {
+      const cur = byId.get(c.id);
+      if (!cur) added++;
+      else if ((c.updatedAt || 0) > (cur.updatedAt || 0)) updated++;
+      else same++;
+    }
+    const memIn = Array.isArray(data.memory) ? data.memory.filter((m) => m && m.id) : null;
+    const memNew = memIn ? memIn.filter((m) => !memory.some((x) => x.id === m.id)).length : 0;
+
+    pendingImport = { data, incoming };
+    $('#impSummary').textContent =
+      `${source}: новых чатов ${added}, обновится ${updated}, без изменений ${same}` +
+      (memIn ? `; новых записей памяти: ${memNew}` : '') + '. Существующие чаты не удаляются.';
+    $('#impSettingsRow').hidden = !data.settings;
+    $('#impSettings').checked = false;
+    $('#xferPreview').hidden = false;
+    setXferStatus('');
+  }
+
+  function applyImport() {
+    if (!pendingImport) return;
+    const { data, incoming } = pendingImport;
+    const byId = new Map(chats.map((c) => [c.id, c]));
+    for (const c of incoming) {
+      const cur = byId.get(c.id);
+      if (!cur || (c.updatedAt || 0) > (cur.updatedAt || 0)) byId.set(c.id, c);
+    }
+    chats = [...byId.values()];
+    if (Array.isArray(data.memory)) {
+      const ids = new Set(memory.map((m) => m.id));
+      for (const m of data.memory) if (m && m.id && !ids.has(m.id)) memory.push(m);
+    }
+    if (data.settings && $('#impSettings').checked) {
+      const { apiKey, gigaSecret, ...rest } = data.settings; // секреты из файла не берём
+      settings = { ...settings, ...rest, modelLists: { ...settings.modelLists, ...(rest.modelLists || {}) } };
+      persistSettings();
+    }
+    if (!chats.some((c) => c.id === activeId)) setActive(chats[0]?.id || null);
+    pendingImport = null;
+    $('#xferPreview').hidden = true;
+    persistChats();
+    persistMemory();
+    renderAll(true);
+    renderMemory();
+    setXferStatus('Импортировано');
+    toast('Чаты импортированы');
+  }
+
+  function cancelImport() {
+    pendingImport = null;
+    $('#xferPreview').hidden = true;
+    setXferStatus('');
+  }
+
+  function openTransfer() {
+    renderExportList();
+    $('#xferDevices').hidden = true;
+    $('#xferPreview').hidden = true;
+    pendingImport = null;
+    setXferStatus('');
+    $('#xferDirect').hidden = !BT;
+    $('#xferShare').hidden = !BT;
+    $('#xferReceive').hidden = !BT;
+    $('#xferHint').hidden = !!BT;
+    $('#transferDialog').showModal();
   }
 
   // ============ обработчики ============
@@ -1160,9 +1329,27 @@
     $('#settingsCancel').onclick = () => $('#settingsDialog').close();
     $('#fetchModels').onclick = fetchModels;
     $('#pickModel').onclick = () => openModelPicker(sf.model.value, (v) => { sf.model.value = v; });
-    $('#exportBtn').onclick = exportData;
-    $('#importBtn').onclick = () => $('#importFile').click();
-    $('#importFile').addEventListener('change', importData);
+    $('#transferBtn').onclick = openTransfer;
+    $('#xferSave').onclick = saveTransferFile;
+    $('#xferShare').onclick = shareTransferFile;
+    $('#xferDirect').onclick = showPairedDevices;
+    $('#xferReceive').onclick = receiveDirect;
+    $('#xferCancelRecv').onclick = cancelReceive;
+    $('#xferAll').onclick = () => {
+      const on = $('#xferAll').dataset.on !== '1';
+      $('#xferAll').dataset.on = on ? '1' : '0';
+      document.querySelectorAll('#xferChats input').forEach((i) => { i.checked = on; });
+    };
+    $('#xferPickFile').onclick = () => $('#importFile').click();
+    $('#importFile').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (file) showImportPreview(await file.text(), 'из файла');
+    });
+    $('#impConfirm').onclick = applyImport;
+    $('#impCancel').onclick = cancelImport;
+    $('#transferClose').onclick = () => { cancelReceive(); $('#transferDialog').close(); };
+    $('#transferDialog').addEventListener('close', cancelReceive);
 
     $('#messages').onclick = (e) => {
       const copyEl = e.target.closest('[data-copy]');
