@@ -1964,9 +1964,17 @@
     });
     document.addEventListener('mouseup', () => setTimeout(checkSelection, 0));
     document.addEventListener('touchend', () => setTimeout(checkSelection, 200));
+    // Выделение меняется и при перетаскивании маркеров Android (без touchend) — проверяем после паузы
+    let selTimer = null;
     document.addEventListener('selectionchange', () => {
       const sel = window.getSelection();
-      if (!sel || !sel.toString().trim()) selBtn.hidden = true;
+      if (!sel || !sel.toString().trim()) {
+        clearTimeout(selTimer);
+        selBtn.hidden = true;
+        return;
+      }
+      clearTimeout(selTimer);
+      selTimer = setTimeout(checkSelection, 300);
     });
 
     const sf = $('#settingsForm');
