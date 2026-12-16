@@ -12,6 +12,19 @@
 <body>
 <script src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js"></script>
 <script>
+  // Сохраняет открытые графики matplotlib как PNG (base64) и закрывает их
+  const CAPTURE_FIGURES = `
+import sys, base64, io
+_out = []
+if 'matplotlib.pyplot' in sys.modules:
+    import matplotlib.pyplot as _plt
+    for _n in _plt.get_fignums():
+        _buf = io.BytesIO()
+        _plt.figure(_n).savefig(_buf, format='png', bbox_inches='tight')
+        _out.append(base64.b64encode(_buf.getvalue()).decode())
+    _plt.close('all')
+_out
+`;
   let pyPromise = null;
   let current = null;
   const send = (msg) => parent.postMessage(msg, '*');
@@ -32,11 +45,20 @@
     current = id;
     try {
       const py = await getPy();
+      await py.runPythonAsync("import os\nos.environ['MPLBACKEND'] = 'Agg'");
+      await py.loadPackagesFromImports(e.data.code);
       const res = await py.runPythonAsync(e.data.code);
       if (res !== undefined && res !== null) send({ id, type: 'out', text: String(res) });
     } catch (err) {
       send({ id, type: 'err', text: String(err && err.message ? err.message : err) });
     }
+    try {
+      const py = await getPy();
+      const proxy = py.runPython(CAPTURE_FIGURES);
+      const list = proxy.toJs();
+      proxy.destroy();
+      list.forEach((b64) => send({ id, type: 'img', data: b64 }));
+    } catch (err) { /* графиков нет или matplotlib не использовался */ }
     send({ id, type: 'done' });
   });
 

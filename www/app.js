@@ -648,6 +648,9 @@
     if (d.type === 'out' || d.type === 'err') {
       runCurrent.text += d.text + '\n';
       renderMessages(false);
+    } else if (d.type === 'img') {
+      (runCurrent.images = runCurrent.images || []).push(d.data);
+      renderMessages(false);
     } else if (d.type === 'done') {
       finishRun('done');
     }
@@ -684,8 +687,9 @@
     let runBtn = '';
     if (isPy) runBtn = `<button data-run ${runCurrent ? 'disabled' : ''}>▶ Запустить</button>`;
     if (isWeb) runBtn = '<button data-preview>▶ Открыть</button>';
+    const imgs = rec && rec.images ? rec.images.map((b) => `<img class="run-img" alt="График" src="data:image/png;base64,${b}">`).join('') : '';
     const out = rec
-      ? `<pre class="run-out">${esc(rec.text || (rec.state === 'running' ? 'Выполняется…' : '(нет вывода)'))}</pre>`
+      ? `<pre class="run-out">${esc(rec.text || (rec.state === 'running' ? 'Выполняется…' : '(нет вывода)'))}</pre>${imgs}`
       : '';
     return `<div class="code" data-lang="${esc(lang)}">
       <div class="code-head"><span>${esc(lang || 'code')}</span><span class="code-btns">${runBtn}<button data-copy>Копировать</button></span></div>
