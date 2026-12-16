@@ -111,6 +111,14 @@
         <button type="button" id="importBtn" class="ghost">Импорт данных</button>
         <input id="importFile" type="file" accept="application/json" hidden>
       </div>
+      <div class="account-box">
+        <span id="accountInfo" class="hint"></span>
+        <div class="row">
+          <button type="button" id="accountBtn" class="ghost">Войти или зарегистрироваться</button>
+          <button type="button" id="syncNow" class="ghost">Синхронизировать сейчас</button>
+          <button type="button" id="logoutBtn" class="ghost">Выйти</button>
+        </div>
+      </div>
       <div class="actions">
         <button type="button" id="settingsCancel" class="ghost">Отмена</button>
         <button type="submit" class="primary">Сохранить</button>
@@ -148,6 +156,26 @@
       </div>
     </div>
   </dialog>
+
+  <div id="authScreen" class="auth" hidden>
+    <form id="authForm" class="auth-card">
+      <h2 id="authTitle">Вход</h2>
+      <p class="hint">Аккаунт нужен, чтобы чаты были одинаковыми на всех ваших устройствах.</p>
+      <label>Адрес сервера
+        <input id="authServer" placeholder="https://chat.example.com" autocomplete="url" spellcheck="false" required>
+      </label>
+      <label>Логин
+        <input id="authUsername" autocomplete="username" spellcheck="false" required>
+      </label>
+      <label>Пароль (не короче 8 символов при регистрации)
+        <input id="authPassword" type="password" autocomplete="current-password" required>
+      </label>
+      <p id="authError" class="err" hidden></p>
+      <button id="authSubmit" type="submit" class="primary">Войти</button>
+      <button id="authSwitch" type="button" class="ghost">Нет аккаунта? Регистрация</button>
+      <button id="authSkip" type="button" class="ghost">Работать без аккаунта (только на этом устройстве)</button>
+    </form>
+  </div>
 
   <div id="toast" class="toast" hidden></div>
   <script src="app.js"></script>

@@ -36,6 +36,10 @@
   const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|xml|yaml|yml|ini|toml|log|html?|css|js|mjs|ts|jsx|tsx|py|java|kt|c|h|cpp|hpp|cs|go|rs|rb|php|sql|sh|bat|ps1|dart|swift|vue)$/i;
   const LS_SETTINGS = 'rc.settings';
   const LS_ACTIVE = 'rc.active';
+  const LS_AUTH = 'rc.auth';       // { server, token, username }
+  const LS_SYNCED = 'rc.syncedAt'; // время последней синхронизации (по часам сервера)
+  const LS_SKIP = 'rc.skipAuth';   // пользователь решил работать без аккаунта
+  const LS_SERVER = 'rc.server';   // адрес сервера, который использовали в последний раз
 
   // ============ утилиты ============
   const $ = (sel) => document.querySelector(sel);
@@ -144,16 +148,19 @@
 
   function persistChats() {
     kvSet('chats', chats).catch(() => toast('Не удалось сохранить историю. Проверьте место на устройстве.'));
+    scheduleSync();
   }
   function persistMemory() {
     kvSet('memory', memory).catch(() => toast('Не удалось сохранить память.'));
+    scheduleSync();
   }
-  function persistSettings() {
+  function persistSettings({ sync = true } = {}) {
     try {
       localStorage.setItem(LS_SETTINGS, JSON.stringify(settings));
     } catch {
       toast('Не удалось сохранить настройки.');
     }
+    if (sync) scheduleSync();
   }
 
   // ============ провайдеры ============
@@ -934,6 +941,7 @@
     f.dataset.provider = settings.provider;
     $('#tempVal').textContent = settings.temperature;
     $('#fetchStatus').textContent = '';
+    renderAccount();
     $('#settingsDialog').showModal();
   }
 
@@ -1086,6 +1094,24 @@
       if (sidebar.classList.contains('open')) closeSidebar();
     });
 
+    // ---- аккаунт
+    $('#authForm').addEventListener('submit', onAuthSubmit);
+    $('#authSwitch').onclick = () => setAuthMode(authMode === 'login' ? 'register' : 'login');
+    $('#authSkip').onclick = () => { localStorage.setItem(LS_SKIP, '1'); showAuth(false); };
+    $('#accountBtn').onclick = () => { $('#settingsDialog').close(); showAuth(true); };
+    $('#syncNow').onclick = async () => {
+      await pullNow();
+      if (auth && !syncDirty) toast('Синхронизировано');
+    };
+    $('#logoutBtn').onclick = logout;
+    // подтягиваем изменения с других устройств при возврате в приложение и раз в минуту
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) pullNow({ silent: true });
+    });
+    setInterval(() => {
+      if (!document.hidden) pullNow({ silent: true });
+    }, 60000);
+
     $('#sendBtn').onclick = send;
     $('#stopBtn').onclick = () => { if (abortCtrl) abortCtrl.abort(); };
 
@@ -1186,6 +1212,258 @@
     });
   }
 
+  // ============ аккаунт и синхронизация между устройствами ============
+  // Сервер хранит последнюю версию чатов пользователя. Секреты (API-ключи) на сервер не уходят.
+  let auth = null;          // { server, token, username } или null
+  let syncTimer = null;
+  let syncDirty = false;    // есть локальные изменения, которые не отправлены
+  let syncing = false;
+  let authMode = 'login';
+
+  function loadAuth() {
+    try {
+      return JSON.parse(localStorage.getItem(LS_AUTH) || 'null');
+    } catch {
+      return null;
+    }
+  }
+
+  async function api(server, path, { method = 'GET', body, token } = {}) {
+    const headers = {};
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (token) headers.Authorization = 'Bearer ' + token;
+    let res;
+    try {
+      res = await fetch(server.replace(/\/+$/, '') + '/api' + path, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    } catch {
+      throw new Error('нет связи с сервером');
+    }
+    let data = {};
+    try { data = await res.json(); } catch { /* пустой ответ */ }
+    if (!res.ok) {
+      const err = new Error(data.error || `ошибка ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function syncPayload() {
+    const { apiKey, gigaSecret, ...safeSettings } = settings; // секреты на сервер не отправляем
+    return { chats, memory, settings: safeSettings };
+  }
+
+  // Применить данные с сервера локально (без обратной отправки)
+  function applyServer(r) {
+    const p = r.payload || {};
+    chats = Array.isArray(p.chats) ? p.chats : [];
+    memory = Array.isArray(p.memory) ? p.memory : [];
+    for (const c of chats) {
+      for (const m of c.messages || []) if (!m.id) m.id = uid();
+    }
+    if (p.settings) {
+      settings = {
+        ...structuredClone(DEFAULT_SETTINGS),
+        ...settings,
+        ...p.settings,
+        apiKey: settings.apiKey,
+        gigaSecret: settings.gigaSecret,
+      };
+      settings.modelLists = {
+        ...structuredClone(DEFAULT_SETTINGS.modelLists),
+        ...(p.settings.modelLists || {}),
+      };
+      persistSettings({ sync: false });
+    }
+    kvSet('chats', chats).catch(() => {});
+    kvSet('memory', memory).catch(() => {});
+    if (!chats.some((c) => c.id === activeId)) setActive(chats[0]?.id || null);
+    renderAll(true);
+    renderMemory();
+  }
+
+  async function pushNow() {
+    if (!auth) return;
+    if (syncing) {
+      syncDirty = true;
+      return;
+    }
+    syncing = true;
+    try {
+      const r = await api(auth.server, '/data', {
+        method: 'PUT', token: auth.token, body: { payload: syncPayload() },
+      });
+      localStorage.setItem(LS_SYNCED, String(r.updatedAt));
+      syncDirty = false;
+    } catch (e) {
+      if (e.status === 401) {
+        logoutLocal();
+        toast('Сессия истекла. Войдите снова.');
+        return;
+      }
+      syncDirty = true;
+      toast('Синхронизация не удалась: ' + e.message + '. Данные сохранены на устройстве.');
+    } finally {
+      syncing = false;
+    }
+  }
+
+  // Отложенная отправка: после паузы в изменениях или повторно через 30 с при ошибке
+  function scheduleSync(delay = 2000) {
+    if (!auth) return;
+    syncDirty = true;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(async () => {
+      await pushNow();
+      if (syncDirty && auth) scheduleSync(30000);
+    }, delay);
+  }
+
+  // Получить данные с сервера, если там новее. Пока есть неотправленные изменения — сначала отправляем их.
+  async function pullNow({ silent = false } = {}) {
+    if (!auth || busy || editingId) return;
+    if (syncDirty) {
+      await pushNow();
+      if (syncDirty) return;
+    }
+    try {
+      const r = await api(auth.server, '/data', { token: auth.token });
+      const localSynced = Number(localStorage.getItem(LS_SYNCED) || 0);
+      if (r.payload && r.updatedAt > localSynced) {
+        applyServer(r);
+        localStorage.setItem(LS_SYNCED, String(r.updatedAt));
+        if (!silent) toast('Чаты обновлены с сервера');
+      }
+    } catch (e) {
+      if (e.status === 401) {
+        logoutLocal();
+        toast('Сессия истекла. Войдите снова.');
+      } else if (!silent) {
+        toast('Нет связи с сервером');
+      }
+    }
+  }
+
+  // Первый вход: решаем, что делать с данными на устройстве и на сервере
+  async function afterLogin() {
+    const r = await api(auth.server, '/data', { token: auth.token });
+    const hasLocal = chats.length > 0 || memory.length > 0;
+    if (r.payload && hasLocal) {
+      const useServer = confirm(
+        'На сервере уже есть чаты.\n\n' +
+        'ОК — заменить чаты на этом устройстве данными с сервера.\n' +
+        'Отмена — загрузить чаты с этого устройства на сервер (старые данные на сервере будут перезаписаны).'
+      );
+      if (useServer) {
+        applyServer(r);
+        localStorage.setItem(LS_SYNCED, String(r.updatedAt));
+      } else {
+        await pushNow();
+      }
+    } else if (r.payload) {
+      applyServer(r);
+      localStorage.setItem(LS_SYNCED, String(r.updatedAt));
+    } else {
+      await pushNow();
+    }
+  }
+
+  async function authenticate(mode, server, username, password) {
+    const srv = server.replace(/\/+$/, '');
+    const data = await api(srv, mode === 'register' ? '/register' : '/login', {
+      method: 'POST', body: { username, password },
+    });
+    auth = { server: srv, token: data.token, username: data.username };
+    localStorage.setItem(LS_AUTH, JSON.stringify(auth));
+    localStorage.setItem(LS_SERVER, srv);
+    localStorage.removeItem(LS_SYNCED);
+    localStorage.removeItem(LS_SKIP);
+  }
+
+  function logoutLocal() {
+    auth = null;
+    clearTimeout(syncTimer);
+    syncDirty = false;
+    localStorage.removeItem(LS_AUTH);
+    localStorage.removeItem(LS_SYNCED);
+    renderAccount();
+  }
+
+  async function logout() {
+    if (syncDirty) await pushNow();
+    if (auth) {
+      try {
+        await api(auth.server, '/logout', { method: 'POST', token: auth.token });
+      } catch { /* сервер недоступен — выходим локально */ }
+    }
+    logoutLocal();
+    toast('Вы вышли. Данные остались на этом устройстве.');
+  }
+
+  function renderAccount() {
+    const info = $('#accountInfo');
+    if (!info) return;
+    info.textContent = auth
+      ? `Аккаунт: ${auth.username} · сервер ${auth.server}`
+      : 'Вход не выполнен. Чаты хранятся только на этом устройстве.';
+    $('#accountBtn').textContent = auth ? 'Сменить аккаунт' : 'Войти или зарегистрироваться';
+    $('#syncNow').hidden = !auth;
+    $('#logoutBtn').hidden = !auth;
+  }
+
+  function setAuthMode(mode) {
+    authMode = mode;
+    const reg = mode === 'register';
+    $('#authTitle').textContent = reg ? 'Регистрация' : 'Вход';
+    $('#authSubmit').textContent = reg ? 'Создать аккаунт' : 'Войти';
+    $('#authSwitch').textContent = reg ? 'Уже есть аккаунт? Войти' : 'Нет аккаунта? Регистрация';
+    $('#authPassword').setAttribute('autocomplete', reg ? 'new-password' : 'current-password');
+  }
+
+  function showAuth(show) {
+    $('#authScreen').hidden = !show;
+    if (!show) return;
+    $('#authServer').value = auth?.server || localStorage.getItem(LS_SERVER) || '';
+    $('#authUsername').value = '';
+    $('#authPassword').value = '';
+    $('#authError').hidden = true;
+    setAuthMode('login');
+  }
+
+  async function onAuthSubmit(e) {
+    e.preventDefault();
+    const server = $('#authServer').value.trim();
+    const username = $('#authUsername').value.trim();
+    const password = $('#authPassword').value;
+    const err = $('#authError');
+    err.hidden = true;
+    if (!/^https?:\/\//i.test(server)) {
+      err.textContent = 'Укажите адрес сервера, например https://chat.example.com';
+      err.hidden = false;
+      return;
+    }
+    const btn = $('#authSubmit');
+    btn.disabled = true;
+    try {
+      await authenticate(authMode, server, username, password);
+      await afterLogin();
+      $('#authScreen').hidden = true;
+      $('#authPassword').value = '';
+      renderAccount();
+      renderAll(true);
+      toast('Вы вошли как ' + auth.username);
+    } catch (ex) {
+      err.textContent = ex.message;
+      err.hidden = false;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   // ============ запуск ============
   async function init() {
     bindUi();
@@ -1216,6 +1494,13 @@
     setActive(chats.some((c) => c.id === saved) ? saved : (chats[0]?.id || null));
     renderAll(true);
     renderMemory();
+    auth = loadAuth();
+    renderAccount();
+    if (auth) {
+      pullNow({ silent: true });
+    } else if (!localStorage.getItem(LS_SKIP)) {
+      showAuth(true);
+    }
     if (!hasCredentials()) toast('Добавьте ключ API в настройках, чтобы начать');
   }
 
