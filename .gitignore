@@ -15,3 +15,7 @@ android/*.iml
 .DS_Store
 Thumbs.db
 server/data/
+
+# Ключи подписи Android (никогда не коммитить)
+*.jks
+*.keystore
