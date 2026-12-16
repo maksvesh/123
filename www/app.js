@@ -1386,12 +1386,12 @@
       touchX = null;
       if (dx < -60 && Math.abs(dy) < 50) closeSidebar();
     });
-    // Свайп вправо, начатый в левой половине экрана, открывает список чатов
+    // Свайп вправо по любой части экрана открывает список чатов.
+    // Свайп, начатый внутри блока кода или файла, не считается: там прокручивается текст.
     let edgeX = null;
     let edgeY = null;
     $('.main').addEventListener('touchstart', (e) => {
-      const x = e.touches[0].clientX;
-      edgeX = x <= window.innerWidth / 2 ? x : null;
+      edgeX = e.target.closest('pre, .file-text') ? null : e.touches[0].clientX;
       edgeY = e.touches[0].clientY;
     }, { passive: true });
     $('.main').addEventListener('touchend', (e) => {
