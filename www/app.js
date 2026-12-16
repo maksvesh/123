@@ -1493,6 +1493,14 @@
     $('#impCancel').onclick = cancelImport;
     $('#transferClose').onclick = () => { cancelReceive(); $('#transferDialog').close(); };
     $('#transferDialog').addEventListener('close', cancelReceive);
+    // Кнопка «назад» на Android: закрывает последнее открытое окно или список чатов.
+    // Возвращает true, если что-то закрыла; иначе приложение выполняет обычное «назад».
+    window.ranvikHandleBack = () => {
+      const open = [...document.querySelectorAll('dialog[open]')];
+      if (open.length) { open[open.length - 1].close(); return true; }
+      if ($('#sidebar').classList.contains('open')) { closeSidebar(); return true; }
+      return false;
+    };
     $('#checkUpdate').onclick = () => checkUpdate();
     $('#updateNow').onclick = applyUpdate;
     $('#updateLater').onclick = () => {
