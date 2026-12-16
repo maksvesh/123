@@ -452,3 +452,10 @@ select {
 /* просмотр файла от модели */
 .file-text { max-height: 55vh; overflow: auto; white-space: pre-wrap; word-break: break-word;
   background: rgba(127, 127, 127, .12); padding: 10px; border-radius: 8px; font-size: 13px; margin: 0; }
+
+/* уточняющие вопросы от модели */
+.askcard { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+.ask-q { font-weight: 600; }
+.ask-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.ask-free { display: flex; gap: 6px; }
+.ask-free input { flex: 1; min-width: 0; }

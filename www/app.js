@@ -19,6 +19,7 @@
     stream: true,
     useMemory: true,
     allowFiles: true,
+    allowQuestions: true,
     modelLists: {
       ranvik: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-flash'],
       gigachat: [],
@@ -29,6 +30,13 @@
     'Если пользователю нужен файл (код, документ, данные), ты можешь отправить его. ' +
     'Для этого оформи содержимое файла блоком кода, в первой строке которого после ``` указано имя файла через двоеточие, ' +
     'например: ```file:report.md  — и закрой блок тремя обратными кавычками. Используй это только когда файл действительно нужен.';
+
+  const ASK_INSTRUCTION =
+    'Если запрос неоднозначен и без уточнения нельзя дать точный ответ, задай один вопрос пользователю. ' +
+    'Оформи вопрос блоком кода, первая строка которого: ```ask, а содержимое — JSON вида ' +
+    '{"question":"текст вопроса","options":["вариант 1","вариант 2"]}. ' +
+    'Поле options необязательно, если указано — от 2 до 4 коротких вариантов. ' +
+    'Не спрашивай без необходимости: если можно разумно выбрать самому, сделай это и скажи, что выбрал.';
 
   const MAX_TEXT_CHARS = 200000;
   const MAX_IMAGE_SIDE = 1600;
@@ -553,9 +561,33 @@
 
   function codeBlock(lang, code) {
     if (/^file:/i.test(lang)) return fileCard(lang.slice(5), code);
+    if (/^ask$/i.test(lang)) return askCard(code);
     return `<div class="code">
       <div class="code-head"><span>${esc(lang || 'code')}</span><button data-copy>Копировать</button></div>
       <pre><code>${esc(code)}</code></pre>
+    </div>`;
+  }
+
+  // Уточняющий вопрос от модели: варианты кнопками и поле для своего ответа
+  function askCard(code) {
+    let data;
+    try {
+      data = JSON.parse(code);
+    } catch {
+      data = null;
+    }
+    if (!data || !data.question) {
+      return `<div class="code"><pre><code>${esc(code)}</code></pre></div>`;
+    }
+    const opts = Array.isArray(data.options) ? data.options.filter((o) => typeof o === 'string' && o.trim()).slice(0, 4) : [];
+    const buttons = opts.map((o) => `<button type="button" class="ghost" data-ask="${esc(o)}">${esc(o)}</button>`).join('');
+    return `<div class="askcard">
+      <div class="ask-q">${esc(data.question)}</div>
+      ${buttons ? `<div class="ask-opts">${buttons}</div>` : ''}
+      <div class="ask-free">
+        <input type="text" placeholder="Свой ответ" data-ask-input>
+        <button type="button" data-ask-send>Ответить</button>
+      </div>
     </div>`;
   }
 
@@ -673,6 +705,7 @@
     const messages = [];
     let system = (settings.system || '').trim();
     if (settings.allowFiles) system += (system ? '\n\n' : '') + FILE_INSTRUCTION;
+    if (settings.allowQuestions) system += (system ? '\n\n' : '') + ASK_INSTRUCTION;
     if (settings.useMemory && memory.length) {
       system += (system ? '\n\n' : '') +
         'Важные сведения, которые пользователь попросил запомнить:\n' +
@@ -872,6 +905,13 @@
     await generate(chat, assistant);
   }
 
+  // Ответ на уточняющий вопрос уходит обычным сообщением
+  function answerQuestion(text) {
+    if (busy) { toast('Дождитесь окончания ответа'); return; }
+    $('#input').value = text;
+    send();
+  }
+
   // Перегенерировать ответ: удаляем его и всё после, генерируем заново
   function regenerate(msgId) {
     if (busy) return;
@@ -976,6 +1016,7 @@
     f.stream.checked = !!settings.stream;
     f.useMemory.checked = !!settings.useMemory;
     f.allowFiles.checked = !!settings.allowFiles;
+    f.allowQuestions.checked = !!settings.allowQuestions;
     f.dataset.provider = settings.provider;
     $('#tempVal').textContent = settings.temperature;
     $('#fetchStatus').textContent = '';
@@ -998,6 +1039,7 @@
       stream: f.stream.checked,
       useMemory: f.useMemory.checked,
       allowFiles: f.allowFiles.checked,
+      allowQuestions: f.allowQuestions.checked,
     };
   }
 
@@ -1390,6 +1432,14 @@
     $('#transferDialog').addEventListener('close', cancelReceive);
     // Файлы от модели: «Открыть» показывает содержимое в приложении, «Скачать» на Android сохраняет нативно
     $('#messages').addEventListener('click', (e) => {
+      const ask = e.target.closest('[data-ask]');
+      if (ask) { answerQuestion(ask.getAttribute('data-ask')); return; }
+      const askSend = e.target.closest('[data-ask-send]');
+      if (askSend) {
+        const inp = askSend.parentElement.querySelector('[data-ask-input]');
+        if (inp && inp.value.trim()) answerQuestion(inp.value.trim());
+        return;
+      }
       const open = e.target.closest('[data-open]');
       if (open) {
         const a = open.parentElement.querySelector('a.dl');
@@ -1401,6 +1451,12 @@
         e.preventDefault();
         saveFileLink(dl.getAttribute('download'), dl.getAttribute('href'));
       }
+    });
+    $('#messages').addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.shiftKey || !e.target.matches('[data-ask-input]')) return;
+      e.preventDefault();
+      const text = e.target.value.trim();
+      if (text) answerQuestion(text);
     });
     $('#fileSave').onclick = () => { if (openedFile) saveFileLink(openedFile.name, openedFile.href); };
     $('#fileCopy').onclick = async () => {
