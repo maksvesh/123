@@ -19,3 +19,5 @@ server/data/
 # Ключи подписи Android (никогда не коммитить)
 *.jks
 *.keystore
+__pycache__/
+*.pyc
