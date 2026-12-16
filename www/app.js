@@ -40,6 +40,7 @@
   const LS_SYNCED = 'rc.syncedAt'; // время последней синхронизации (по часам сервера)
   const LS_SKIP = 'rc.skipAuth';   // пользователь решил работать без аккаунта
   const LS_SERVER = 'rc.server';   // адрес сервера, который использовали в последний раз
+  const SYNC_DEFAULT_URL = 'https://maksvesh.pythonanywhere.com'; // сервер синхронизации по умолчанию
 
   // ============ утилиты ============
   const $ = (sel) => document.querySelector(sel);
@@ -1694,7 +1695,7 @@
   function showAuth(show) {
     $('#authScreen').hidden = !show;
     if (!show) return;
-    $('#authServer').value = auth?.server || localStorage.getItem(LS_SERVER) || '';
+    $('#authServer').value = auth?.server || localStorage.getItem(LS_SERVER) || SYNC_DEFAULT_URL;
     $('#authUsername').value = '';
     $('#authPassword').value = '';
     $('#authError').hidden = true;
