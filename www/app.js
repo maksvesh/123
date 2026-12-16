@@ -107,6 +107,37 @@
     }
   }
 
+  // Просмотр картинки: масштаб от 1 до 3 (колесо, кнопки, щипок), перетаскивание при увеличении
+  const IMG_MAX_ZOOM = 3;
+  const imgView = { s: 1, x: 0, y: 0 };
+  const imgPointers = new Map();
+  let imgDrag = null;
+  let imgPinch = 0;
+  const imgDist = () => {
+    const [a, b] = [...imgPointers.values()];
+    return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  };
+  function applyImgView() {
+    const img = $('#fileImage');
+    const box = $('#fileImageBox');
+    const maxX = Math.max(0, (img.clientWidth * imgView.s - box.clientWidth) / 2);
+    const maxY = Math.max(0, (img.clientHeight * imgView.s - box.clientHeight) / 2);
+    imgView.x = Math.min(maxX, Math.max(-maxX, imgView.x));
+    imgView.y = Math.min(maxY, Math.max(-maxY, imgView.y));
+    img.style.transform = `translate(${imgView.x}px, ${imgView.y}px) scale(${imgView.s})`;
+  }
+  function setImgZoom(s) {
+    imgView.s = Math.min(IMG_MAX_ZOOM, Math.max(1, s));
+    if (imgView.s === 1) { imgView.x = 0; imgView.y = 0; }
+    applyImgView();
+  }
+  function resetImgView() {
+    imgView.s = 1;
+    imgView.x = 0;
+    imgView.y = 0;
+    $('#fileImage').style.transform = '';
+  }
+
   let openedFile = null;
   function openFile(name, href, lang) {
     const m = dataUrlParts(href);
@@ -126,7 +157,8 @@
     $('#fileTitle').textContent = name;
     $('#fileText').hidden = isImg;
     $('#fileCopy').hidden = isImg;
-    img.hidden = !isImg;
+    $('#fileImageBox').hidden = !isImg;
+    resetImgView();
     if (isImg) {
       img.src = href;
       img.alt = name;
@@ -2023,8 +2055,45 @@
     $('#fileDialog').addEventListener('close', () => {
       const img = $('#fileImage');
       img.removeAttribute('src');
-      img.hidden = true;
+      $('#fileImageBox').hidden = true;
     });
+    const imgBox = $('#fileImageBox');
+    imgBox.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      setImgZoom(imgView.s * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+    }, { passive: false });
+    imgBox.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.img-zoom')) return; // кнопки масштаба не перехватываем
+      imgPointers.set(e.pointerId, e);
+      imgBox.setPointerCapture(e.pointerId);
+      imgDrag = { x: e.clientX, y: e.clientY };
+      if (imgPointers.size === 2) imgPinch = imgDist();
+    });
+    imgBox.addEventListener('pointermove', (e) => {
+      if (!imgPointers.has(e.pointerId)) return;
+      imgPointers.set(e.pointerId, e);
+      if (imgPointers.size === 2) {
+        const d = imgDist();
+        if (imgPinch) setImgZoom(imgView.s * d / imgPinch);
+        imgPinch = d;
+      } else if (imgPointers.size === 1 && imgView.s > 1) {
+        imgView.x += e.clientX - imgDrag.x;
+        imgView.y += e.clientY - imgDrag.y;
+        applyImgView();
+      }
+      imgDrag = { x: e.clientX, y: e.clientY };
+    });
+    const imgUp = (e) => {
+      imgPointers.delete(e.pointerId);
+      imgPinch = 0;
+      const left = [...imgPointers.values()][0];
+      if (left) imgDrag = { x: left.clientX, y: left.clientY };
+    };
+    imgBox.addEventListener('pointerup', imgUp);
+    imgBox.addEventListener('pointercancel', imgUp);
+    $('#imgIn').onclick = () => setImgZoom(imgView.s * 1.25);
+    $('#imgOut').onclick = () => setImgZoom(imgView.s / 1.25);
+    $('#imgReset').onclick = () => setImgZoom(1);
     $('#fileFolder').onclick = async () => {
       try {
         await BT.openDownloads();

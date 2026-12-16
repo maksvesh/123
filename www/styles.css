@@ -480,10 +480,13 @@ select {
 .web-dialog iframe { flex: 1; width: 100%; border: 0; background: #fff; min-height: 0; }
 .web-log { margin: 0; padding: 8px 12px; max-height: 120px; overflow: auto; font-family: ui-monospace, Consolas, Menlo, monospace; font-size: 12px; border-top: 1px solid var(--border); white-space: pre-wrap; }
 .run-img { display: block; max-width: 100%; height: auto; background: #fff; border-top: 1px solid var(--border); padding: 8px; box-sizing: border-box; }
-.file-img { display: block; max-width: 100%; max-height: 60vh; margin: 0 auto; object-fit: contain; background: #fff; border-radius: 8px; }
+.img-box { position: relative; display: flex; align-items: center; justify-content: center; height: 60vh; overflow: hidden; background: var(--panel); border-radius: 8px; touch-action: none; user-select: none; }
+.img-box[hidden] { display: none; }
+.file-img { max-width: 100%; max-height: 100%; object-fit: contain; background: #fff; border-radius: 4px; transform-origin: center; cursor: grab; }
+.img-zoom { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 4px; }
+.img-zoom button { background: var(--panel); }
 .atts img { cursor: zoom-in; }
 .run-img { cursor: zoom-in; }
-.file-img[hidden] { display: none; }
 .lib-dialog { width: min(96vw, 560px); }
 .lib-list { list-style: none; margin: 8px 0; padding: 0; max-height: 55vh; overflow: auto; }
 .lib-list li { border-bottom: 1px solid var(--border); }
