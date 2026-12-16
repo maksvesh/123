@@ -482,3 +482,10 @@ select {
 .atts img { cursor: zoom-in; }
 .run-img { cursor: zoom-in; }
 .file-img[hidden] { display: none; }
+.lib-dialog { width: min(96vw, 560px); }
+.lib-list { list-style: none; margin: 8px 0; padding: 0; max-height: 55vh; overflow: auto; }
+.lib-list li { border-bottom: 1px solid var(--border); }
+.lib-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 4px; background: transparent; border: 0; color: inherit; cursor: pointer; }
+.lib-item .hint { display: block; font-size: 12px; }
+.lib-name { display: block; word-break: break-all; }
+.lib-thumb { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; background: #fff; flex: none; }

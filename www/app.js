@@ -1231,6 +1231,70 @@
     send();
   }
 
+  // ============ библиотека: файлы, код и изображения из всех чатов ============
+  let libTab = 'files';
+  let libItems = [];
+
+  function libHref(name, text, mime) {
+    return `data:${mime};charset=utf-8;base64,` + utf8ToB64(text);
+  }
+
+  function collectLibrary() {
+    const lib = { files: [], code: [], images: [] };
+    for (const chat of chats) {
+      const title = chat.title || 'Чат';
+      for (const m of chat.messages) {
+        const ts = m.ts || chat.updatedAt || 0;
+        for (const a of m.attachments || []) {
+          if (a.kind === 'image' && a.dataUrl) {
+            lib.images.push({ name: a.name, href: a.dataUrl, chat: title, ts });
+          } else if (a.kind === 'text' && typeof a.text === 'string') {
+            lib.files.push({ name: a.name, href: libHref(a.name, a.text, 'text/plain'), chat: title, ts, size: a.text.length });
+          }
+        }
+        const re = /```([^\n`]*)\n([\s\S]*?)```/g;
+        let mm;
+        const text = m.content || '';
+        while ((mm = re.exec(text))) {
+          const lang = mm[1].trim();
+          const code = mm[2].replace(/\n$/, '');
+          if (/^ask$/i.test(lang)) continue;
+          if (/^file:/i.test(lang)) {
+            const name = (lang.slice(5).trim().replace(/[\\/:*?"<>|]+/g, '_')) || 'file.txt';
+            const mime = /\.svg$/i.test(name) ? 'image/svg+xml' : 'text/plain';
+            lib.files.push({ name, href: libHref(name, code, mime), chat: title, ts, size: code.length });
+          } else {
+            const name = (lang || 'code') + '.txt';
+            lib.code.push({ name, href: libHref(name, code, 'text/plain'), chat: title, ts, size: code.length, lang: lang || 'code' });
+          }
+        }
+      }
+    }
+    for (const k of Object.keys(lib)) lib[k].sort((a, b) => b.ts - a.ts);
+    return lib;
+  }
+
+  function renderLibrary() {
+    const lib = collectLibrary();
+    libItems = lib[libTab];
+    document.querySelectorAll('[data-lib]').forEach((b) => {
+      b.className = b.dataset.lib === libTab ? 'primary small' : 'ghost small';
+    });
+    const list = $('#libList');
+    if (!libItems.length) {
+      list.innerHTML = '<li class="hint pad">Пока пусто</li>';
+      return;
+    }
+    list.innerHTML = libItems.map((it, i) => {
+      const date = it.ts ? new Date(it.ts).toLocaleDateString('ru-RU') : '';
+      const thumb = libTab === 'images' ? `<img class="lib-thumb" src="${it.href}" alt="">` : '';
+      return `<li><button type="button" class="lib-item" data-lib-open="${i}">
+        ${thumb}<span class="lib-name">${esc(it.name)}</span>
+        <span class="hint">${esc(it.chat)} · ${date}${it.size ? ` · ${it.size} симв.` : ''}</span>
+      </button></li>`;
+    }).join('');
+  }
+
   // Варианты ответа: все перегенерации одного сообщения. m.vi — номер показанного варианта,
   // m.variants — сохранённые варианты (текущий сохраняется при переключении).
   const variantSnap = (m) => ({ content: m.content, model: m.model, error: m.error, stopped: m.stopped });
@@ -1683,6 +1747,20 @@
     $('#menuBtn').onclick = () => $('#sidebar').classList.toggle('open');
     $('#openSettings').onclick = openSettings;
     $('#openMemory').onclick = () => { renderMemory(); $('#memoryDialog').showModal(); };
+    $('#openLibrary').onclick = () => { renderLibrary(); $('#libDialog').showModal(); };
+    $('#libClose').onclick = () => $('#libDialog').close();
+    $('#libDialog').addEventListener('click', (e) => {
+      const tab = e.target.closest('[data-lib]');
+      if (tab) { libTab = tab.dataset.lib; renderLibrary(); return; }
+      const item = e.target.closest('[data-lib-open]');
+      if (item) {
+        const it = libItems[Number(item.dataset.libOpen)];
+        if (it) {
+          $('#libDialog').close();
+          openFile(it.name, it.href);
+        }
+      }
+    });
     $('#memClose').onclick = () => $('#memoryDialog').close();
     $('#memAdd').onclick = () => {
       const i = $('#memText');

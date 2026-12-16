@@ -16,6 +16,7 @@
       </div>
       <div id="chatList" class="chat-list"></div>
       <div class="sb-bottom">
+        <button id="openLibrary" class="ghost">Файлы и код</button>
         <button id="openMemory" class="ghost">Память</button>
         <button id="openSettings" class="ghost">Настройки</button>
       </div>
@@ -203,6 +204,20 @@
     </div>
   </dialog>
 
+  <dialog id="libDialog" class="lib-dialog">
+    <div class="form">
+      <h2>Файлы, код и изображения</h2>
+      <div class="row">
+        <button type="button" data-lib="files" class="primary small">Файлы</button>
+        <button type="button" data-lib="code" class="ghost small">Код</button>
+        <button type="button" data-lib="images" class="ghost small">Изображения</button>
+      </div>
+      <ul id="libList" class="lib-list"></ul>
+      <div class="actions">
+        <button id="libClose" class="ghost">Закрыть</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="memoryDialog">
     <div class="form">
       <h2>Память</h2>
