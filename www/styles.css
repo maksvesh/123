@@ -448,3 +448,7 @@ select {
 .xfer-list label.check { align-items: flex-start; }
 .xfer-list button { text-align: left; }
 #xferPreview p { margin: 0; }
+
+/* просмотр файла от модели */
+.file-text { max-height: 55vh; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  background: rgba(127, 127, 127, .12); padding: 10px; border-radius: 8px; font-size: 13px; margin: 0; }

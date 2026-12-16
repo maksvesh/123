@@ -61,6 +61,41 @@
     return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
   }
 
+  // ============ файлы от модели: просмотр и сохранение ============
+  const dataUrlParts = (href) => /^data:([^;,]*)(?:;charset=[^;,]*)?;base64,(.*)$/.exec(href || '');
+
+  // Сохранение: на Android нативно (в «Загрузки»), в браузере/ПК — обычная ссылка
+  async function saveFileLink(name, href) {
+    const m = dataUrlParts(href);
+    if (!m) { toast('Файл повреждён'); return; }
+    if (!BT) {
+      const a = document.createElement('a');
+      a.href = href;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return;
+    }
+    try {
+      const res = await BT.saveFile({ name, mime: m[1] || 'text/plain', base64: m[2] });
+      toast(res && res.saved ? 'Файл сохранён в «Загрузки»' : 'Выберите, куда сохранить файл');
+    } catch (err) {
+      toast('Не удалось сохранить: ' + errText(err));
+    }
+  }
+
+  let openedFile = null;
+  function openFile(name, href) {
+    const m = dataUrlParts(href);
+    if (!m) { toast('Файл повреждён'); return; }
+    const bytes = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
+    openedFile = { name, href };
+    $('#fileTitle').textContent = name;
+    $('#fileText').textContent = new TextDecoder().decode(bytes);
+    $('#fileDialog').showModal();
+  }
+
   function utf8ToB64(s) {
     const bytes = new TextEncoder().encode(s);
     let bin = '';
@@ -528,6 +563,7 @@
     const href = 'data:text/plain;charset=utf-8;base64,' + utf8ToB64(code);
     return `<div class="filecard">
       <span>📄 ${esc(name)} <span class="hint">(${code.length} симв.)</span></span>
+      <button type="button" class="dl" data-open>Открыть</button>
       <a class="dl" href="${href}" download="${esc(name)}">Скачать</a>
     </div>`;
   }
@@ -1350,20 +1386,30 @@
     $('#impCancel').onclick = cancelImport;
     $('#transferClose').onclick = () => { cancelReceive(); $('#transferDialog').close(); };
     $('#transferDialog').addEventListener('close', cancelReceive);
-    // Файлы от модели: на телефоне сохраняем нативно, WebView не умеет скачивать data:-ссылки
-    $('#messages').addEventListener('click', async (e) => {
-      const a = e.target.closest('a.dl');
-      if (!a || !BT) return;
-      e.preventDefault();
-      const m = /^data:([^;,]*)(?:;charset=[^;,]*)?;base64,(.*)$/.exec(a.getAttribute('href') || '');
-      if (!m) { toast('Файл повреждён'); return; }
-      try {
-        const res = await BT.saveFile({ name: a.getAttribute('download') || 'file.txt', mime: m[1] || 'text/plain', base64: m[2] });
-        toast(res && res.saved ? 'Файл сохранён в «Загрузки»' : 'Выберите, куда сохранить файл');
-      } catch (err) {
-        toast('Не удалось сохранить: ' + errText(err));
+    // Файлы от модели: «Открыть» показывает содержимое в приложении, «Скачать» на Android сохраняет нативно
+    $('#messages').addEventListener('click', (e) => {
+      const open = e.target.closest('[data-open]');
+      if (open) {
+        const a = open.parentElement.querySelector('a.dl');
+        if (a) openFile(a.getAttribute('download'), a.getAttribute('href'));
+        return;
+      }
+      const dl = e.target.closest('a.dl');
+      if (dl && BT) {
+        e.preventDefault();
+        saveFileLink(dl.getAttribute('download'), dl.getAttribute('href'));
       }
     });
+    $('#fileSave').onclick = () => { if (openedFile) saveFileLink(openedFile.name, openedFile.href); };
+    $('#fileCopy').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText($('#fileText').textContent);
+        toast('Скопировано');
+      } catch {
+        toast('Не удалось скопировать');
+      }
+    };
+    $('#fileClose').onclick = () => $('#fileDialog').close();
 
     // Окна закрываются кликом вне их области, как и клавишей Esc.
     // detail === 0 — клик с клавиатуры (Enter/пробел), координаты у него нулевые, его пропускаем.
