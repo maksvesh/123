@@ -442,7 +442,13 @@
     } else {
       const acts = [];
       if (m.role === 'user' && !busy) acts.push(actionBtn('edit', 'Редактировать'));
-      if (m.role === 'assistant' && !busy) acts.push(actionBtn('regen', 'Перегенерировать'));
+      if (m.role === 'assistant' && !busy) {
+        const total = variantCount(m);
+        if (total > 1) {
+          acts.push(`<span class="alt-nav"><button data-act="alt-prev" title="Предыдущий вариант">‹</button><span>${(m.vi || 0) + 1}/${total}</span><button data-act="alt-next" title="Следующий вариант">›</button></span>`);
+        }
+        acts.push(actionBtn('regen', 'Перегенерировать'));
+      }
       acts.push(actionBtn('reply', 'Ответить'));
       acts.push(actionBtn('copy', 'Копировать'));
       if (!busy) acts.push(actionBtn('del', 'Удалить'));
@@ -1103,17 +1109,49 @@
     send();
   }
 
-  // Перегенерировать ответ: удаляем его и всё после, генерируем заново
+  // Варианты ответа: все перегенерации одного сообщения. m.vi — номер показанного варианта,
+  // m.variants — сохранённые варианты (текущий сохраняется при переключении).
+  const variantSnap = (m) => ({ content: m.content, model: m.model, error: m.error, stopped: m.stopped });
+  function variantCount(m) {
+    return Math.max((m.variants || []).length, (m.vi || 0) + 1);
+  }
+  function switchVariant(msgId, dir) {
+    if (busy) return;
+    const chat = activeChat();
+    const m = chat && chat.messages.find((x) => x.id === msgId);
+    if (!m) return;
+    const cur = m.vi || 0;
+    const next = cur + dir;
+    if (next < 0 || next >= variantCount(m)) return;
+    const list = (m.variants || []).slice();
+    list[cur] = variantSnap(m);
+    const t = list[next];
+    m.variants = list;
+    m.vi = next;
+    m.content = t.content;
+    m.model = t.model;
+    m.error = t.error;
+    m.stopped = t.stopped;
+    persistChats();
+    renderMessages(false);
+  }
+
+  // Перегенерировать ответ: старый сохраняем как вариант, удаляем всё после него, генерируем заново
   function regenerate(msgId) {
     if (busy) return;
     const chat = activeChat();
     if (!chat) return;
     const idx = chat.messages.findIndex((m) => m.id === msgId);
     if (idx < 0) return;
+    const prev = chat.messages[idx];
+    const hist = (prev.variants || []).slice();
+    hist[prev.vi || 0] = variantSnap(prev);
     chat.messages = chat.messages.slice(0, idx);
     afterTruncate(chat);
     chat.model = currentModel();
     const a = newAssistant(chat);
+    a.variants = hist;
+    a.vi = hist.length;
     chat.messages.push(a);
     persistChats();
     renderAll(true);
@@ -1781,6 +1819,8 @@
         case 'copy': copyText(m.content || ''); break;
         case 'reply': setReplyDraft(id, m.content); break;
         case 'regen': regenerate(id); break;
+        case 'alt-prev': switchVariant(id, -1); break;
+        case 'alt-next': switchVariant(id, 1); break;
         case 'edit':
           editingId = id;
           renderMessages(true);
