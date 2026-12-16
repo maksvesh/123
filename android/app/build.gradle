@@ -1,5 +1,8 @@
 apply plugin: 'com.android.application'
 
+// Номер сборки: в CI = номер запуска (растёт), локально = 1.
+def ciVersionCode = (System.getenv("VERSION_CODE") ?: "1").toInteger()
+
 android {
     namespace "ru.ranvik.chat"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,8 +10,7 @@ android {
         applicationId "ru.ranvik.chat"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        // В CI versionCode = номер запуска (растёт), чтобы новая сборка обновляла старую.
-        versionCode (System.getenv("VERSION_CODE") ?: "1").toInteger()
+        versionCode ciVersionCode
         versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
