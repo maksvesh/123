@@ -1680,8 +1680,7 @@
       syncDirty = false;
     } catch (e) {
       if (e.status === 401) {
-        logoutLocal();
-        toast('Сессия истекла. Войдите снова.');
+        sessionExpired();
         return;
       }
       syncDirty = true;
@@ -1719,8 +1718,7 @@
       }
     } catch (e) {
       if (e.status === 401) {
-        logoutLocal();
-        toast('Сессия истекла. Войдите снова.');
+        sessionExpired();
       } else if (!silent) {
         toast('Нет связи с сервером');
       }
@@ -1761,6 +1759,14 @@
     localStorage.setItem(LS_SERVER, srv);
     localStorage.removeItem(LS_SYNCED);
     localStorage.removeItem(LS_SKIP);
+  }
+
+  // Сервер не узнал сохранённый вход: выходим и открываем экран входа с объяснением
+  function sessionExpired() {
+    logoutLocal();
+    showAuth(true);
+    $('#authError').textContent = 'Сессия на сервере истекла или сервер не узнал ваш вход. Войдите снова.';
+    $('#authError').hidden = false;
   }
 
   function logoutLocal() {
