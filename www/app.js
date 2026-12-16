@@ -108,10 +108,15 @@
   }
 
   let openedFile = null;
-  function openFile(name, href) {
+  function openFile(name, href, lang) {
     const m = dataUrlParts(href);
     if (!m) { toast('Файл повреждён'); return; }
-    openedFile = { name, href };
+    openedFile = { name, href, lang: lang || '' };
+    const isPy = /^(python|py)$/i.test(lang || '');
+    $('#fileRun').hidden = !isPy;
+    $('#fileRunWrap').hidden = true;
+    $('#fileRunText').textContent = '';
+    $('#fileRunImgs').innerHTML = '';
     const isImg = /^image\//.test(m[1] || '');
     const img = $('#fileImage');
     $('#fileTitle').textContent = name;
@@ -616,6 +621,14 @@
     runFrameReady = false;
   }
 
+  // Вывод запуска: в ленте чата (под блоком кода) или в окне файла
+  function paintRun(rec) {
+    if (!rec.dialog) { renderMessages(false); return; }
+    $('#fileRunWrap').hidden = false;
+    $('#fileRunText').textContent = rec.text || (rec.state === 'running' ? 'Выполняется…' : '(нет вывода)');
+    $('#fileRunImgs').innerHTML = (rec.images || []).map((b) => `<img class="run-img" alt="График" src="data:image/png;base64,${b}">`).join('');
+  }
+
   function finishRun(state, extra) {
     clearTimeout(runTimer);
     const rec = runCurrent;
@@ -623,15 +636,15 @@
     if (extra) rec.text += extra;
     rec.state = state;
     runCurrent = null;
-    renderMessages(false);
+    paintRun(rec);
   }
 
-  function runCode(code) {
+  function runCode(code, opts = {}) {
     if (runCurrent) { toast('Дождитесь окончания запуска'); return; }
-    const rec = { id: ++runCounter, text: '', state: 'running' };
+    const rec = { id: ++runCounter, text: '', state: 'running', dialog: !!opts.dialog };
     runCurrent = rec;
-    runOutputs.set(code, rec);
-    renderMessages(false);
+    if (!rec.dialog) runOutputs.set(code, rec);
+    paintRun(rec);
     const f = runnerFrame();
     const post = () => f.contentWindow.postMessage({ id: rec.id, code }, '*');
     if (runFrameReady) post();
@@ -657,10 +670,10 @@
     if (!runCurrent || d.id !== runCurrent.id) return;
     if (d.type === 'out' || d.type === 'err') {
       runCurrent.text += d.text + '\n';
-      renderMessages(false);
+      paintRun(runCurrent);
     } else if (d.type === 'img') {
       (runCurrent.images = runCurrent.images || []).push(d.data);
-      renderMessages(false);
+      paintRun(runCurrent);
     } else if (d.type === 'done') {
       finishRun('done');
     }
@@ -1755,10 +1768,7 @@
       const item = e.target.closest('[data-lib-open]');
       if (item) {
         const it = libItems[Number(item.dataset.libOpen)];
-        if (it) {
-          $('#libDialog').close();
-          openFile(it.name, it.href);
-        }
+        if (it) openFile(it.name, it.href, it.lang);
       }
     });
     $('#memClose').onclick = () => $('#memoryDialog').close();
@@ -1981,6 +1991,9 @@
       }
     };
     $('#fileClose').onclick = () => $('#fileDialog').close();
+    $('#fileRun').onclick = () => {
+      if (openedFile) runCode($('#fileText').textContent, { dialog: true });
+    };
     $('#fileDialog').addEventListener('close', () => {
       const img = $('#fileImage');
       img.removeAttribute('src');

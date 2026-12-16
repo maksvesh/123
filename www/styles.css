@@ -79,7 +79,9 @@ input, textarea {
   min-height: 0;
 }
 .sb-top, .sb-bottom { display: flex; gap: 6px; }
+.sb-bottom { flex-wrap: wrap; }
 .sb-top button, .sb-bottom button { flex: 1; }
+.sb-bottom button { flex: 1 1 calc(50% - 3px); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .chat-item { display: flex; align-items: center; gap: 4px; border-radius: 8px; }
 .chat-item.active { background: var(--panel); }
@@ -489,3 +491,4 @@ select {
 .lib-item .hint { display: block; font-size: 12px; }
 .lib-name { display: block; word-break: break-all; }
 .lib-thumb { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; background: #fff; flex: none; }
+#fileRunWrap .run-out { border-radius: 8px; margin-top: 8px; }
