@@ -6,8 +6,12 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothServerSocket;
 import android.bluetooth.BluetoothSocket;
 import android.content.ClipData;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.net.Uri;
+import android.provider.MediaStore;
+import android.util.Base64;
 import android.os.Build;
 
 import androidx.core.content.FileProvider;
@@ -89,23 +93,81 @@ public class RanvikBluetoothPlugin extends Plugin {
             return;
         }
         try {
-            File dir = new File(getContext().getCacheDir(), "exports");
-            dir.mkdirs();
-            File file = new File(dir, name.replaceAll("[^A-Za-z0-9._-]", "_"));
-            try (OutputStream out = new FileOutputStream(file)) {
-                out.write(data.getBytes(StandardCharsets.UTF_8));
-            }
-            Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file);
-            Intent send = new Intent(Intent.ACTION_SEND);
-            send.setType("application/json");
-            send.putExtra(Intent.EXTRA_STREAM, uri);
-            send.setClipData(ClipData.newRawUri("", uri));
-            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            getActivity().startActivity(Intent.createChooser(send, "Отправить чаты"));
+            shareBytes(safeName(name), "application/json", data.getBytes(StandardCharsets.UTF_8));
             call.resolve();
         } catch (Exception e) {
             call.reject("Не удалось подготовить файл: " + e.getMessage());
         }
+    }
+
+    /**
+     * Файл из ответа модели. На Android 10+ сохраняется в «Загрузки».
+     * На более старых версиях открывается окно «Поделиться», там можно сохранить файл.
+     */
+    @PluginMethod
+    public void saveFile(PluginCall call) {
+        String name = safeName(call.getString("name", "file.txt"));
+        String mime = call.getString("mime", "application/octet-stream");
+        String b64 = call.getString("base64");
+        if (b64 == null) {
+            call.reject("Нет данных файла");
+            return;
+        }
+        byte[] bytes;
+        try {
+            bytes = Base64.decode(b64, Base64.DEFAULT);
+        } catch (IllegalArgumentException e) {
+            call.reject("Файл повреждён");
+            return;
+        }
+        try {
+            JSObject ret = new JSObject();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentResolver resolver = getContext().getContentResolver();
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, name);
+                values.put(MediaStore.Downloads.MIME_TYPE, mime);
+                values.put(MediaStore.Downloads.IS_PENDING, 1);
+                Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) throw new IOException("не удалось создать файл в «Загрузках»");
+                try (OutputStream out = resolver.openOutputStream(uri)) {
+                    if (out == null) throw new IOException("нет доступа к «Загрузкам»");
+                    out.write(bytes);
+                }
+                ContentValues done = new ContentValues();
+                done.put(MediaStore.Downloads.IS_PENDING, 0);
+                resolver.update(uri, done, null, null);
+                ret.put("saved", true);
+                ret.put("name", name);
+            } else {
+                shareBytes(name, mime, bytes);
+                ret.put("saved", false);
+                ret.put("name", name);
+            }
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Не удалось сохранить: " + e.getMessage());
+        }
+    }
+
+    private void shareBytes(String name, String mime, byte[] bytes) throws IOException {
+        File dir = new File(getContext().getCacheDir(), "exports");
+        dir.mkdirs();
+        File file = new File(dir, name);
+        try (OutputStream out = new FileOutputStream(file)) {
+            out.write(bytes);
+        }
+        Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file);
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType(mime);
+        send.putExtra(Intent.EXTRA_STREAM, uri);
+        send.setClipData(ClipData.newRawUri("", uri));
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        getActivity().startActivity(Intent.createChooser(send, "Сохранить или отправить"));
+    }
+
+    private static String safeName(String name) {
+        return name.replaceAll("[^\\p{L}\\p{N}._ -]", "_");
     }
 
     /** Сопряжённые устройства для прямой отправки. */

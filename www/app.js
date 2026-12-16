@@ -1350,6 +1350,20 @@
     $('#impCancel').onclick = cancelImport;
     $('#transferClose').onclick = () => { cancelReceive(); $('#transferDialog').close(); };
     $('#transferDialog').addEventListener('close', cancelReceive);
+    // Файлы от модели: на телефоне сохраняем нативно, WebView не умеет скачивать data:-ссылки
+    $('#messages').addEventListener('click', async (e) => {
+      const a = e.target.closest('a.dl');
+      if (!a || !BT) return;
+      e.preventDefault();
+      const m = /^data:([^;,]*)(?:;charset=[^;,]*)?;base64,(.*)$/.exec(a.getAttribute('href') || '');
+      if (!m) { toast('Файл повреждён'); return; }
+      try {
+        const res = await BT.saveFile({ name: a.getAttribute('download') || 'file.txt', mime: m[1] || 'text/plain', base64: m[2] });
+        toast(res && res.saved ? 'Файл сохранён в «Загрузки»' : 'Выберите, куда сохранить файл');
+      } catch (err) {
+        toast('Не удалось сохранить: ' + errText(err));
+      }
+    });
 
     // Окна закрываются кликом вне их области, как и клавишей Esc.
     // detail === 0 — клик с клавиатуры (Enter/пробел), координаты у него нулевые, его пропускаем.
