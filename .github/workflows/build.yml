@@ -34,6 +34,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Write build number into the app
+        shell: bash
+        run: echo "window.RANVIK_BUILD = ${{ github.run_number }};" > www/version.js
+
       - name: Sync web app into Android project
         run: npx cap sync android
 
@@ -84,6 +88,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Write build number into the app
+        shell: bash
+        run: echo "window.RANVIK_BUILD = ${{ github.run_number }};" > www/version.js
+
       - name: Build portable exe
         run: npx electron-builder --win portable --publish never
 
@@ -92,3 +100,28 @@ jobs:
         with:
           name: ranvik-chat-windows
           path: dist/*.exe
+
+  release:
+    name: Publish release
+    needs: [android, windows]
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Create release build-N with APK and exe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv assets/app-release.apk assets/ranvik-chat.apk
+          mv "$(ls assets/*.exe | head -1)" assets/ranvik-chat.exe
+          gh release create "build-${{ github.run_number }}" \
+            assets/ranvik-chat.apk assets/ranvik-chat.exe \
+            --target "${{ github.sha }}" \
+            --title "Сборка ${{ github.run_number }}" \
+            --notes "Android (APK) и Windows (portable .exe). Коммит ${{ github.sha }}."

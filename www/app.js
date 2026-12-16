@@ -1272,6 +1272,54 @@
     $('#transferDialog').showModal();
   }
 
+  // ============ обновления из GitHub Releases ============
+  // Каждая сборка CI публикуется релизом build-N с файлами ranvik-chat.apk и ranvik-chat.exe.
+  const RELEASE_API = 'https://api.github.com/repos/maksvesh/123/releases/latest';
+  const LS_SKIP_BUILD = 'rc.skipBuild';
+  let updateInfo = null;
+
+  async function checkUpdate({ silent = false } = {}) {
+    const current = Number(window.RANVIK_BUILD) || 0;
+    if (!current) {
+      if (!silent) toast('Это локальная сборка, проверка обновлений отключена');
+      return;
+    }
+    try {
+      const r = await fetch(RELEASE_API, { headers: { Accept: 'application/vnd.github+json' } });
+      if (!r.ok) throw new Error('GitHub ответил ' + r.status);
+      const rel = await r.json();
+      const build = Number((/^build-(\d+)$/.exec(rel.tag_name || '') || [])[1]);
+      const ext = BT ? '.apk' : '.exe';
+      const asset = (rel.assets || []).find((a) => a.name.toLowerCase().endsWith(ext));
+      if (!build || !asset || build <= current) {
+        if (!silent) toast('Установлена последняя версия');
+        return;
+      }
+      if (silent && localStorage.getItem(LS_SKIP_BUILD) === String(build)) return;
+      updateInfo = { build, url: asset.browser_download_url };
+      $('#updateText').textContent = `Доступна новая версия (сборка ${build})`;
+      $('#updateBar').hidden = false;
+    } catch (e) {
+      if (!silent) toast('Не удалось проверить обновления: ' + errText(e));
+    }
+  }
+
+  async function applyUpdate() {
+    if (!updateInfo) return;
+    // ПК: файл открывается во внешнем браузере, запускаете новый .exe вручную
+    if (!BT) {
+      window.open(updateInfo.url, '_blank');
+      return;
+    }
+    // Android: скачивание и системный установщик
+    try {
+      toast('Скачивание обновления…');
+      await BT.installUpdate({ url: updateInfo.url, name: `ranvik-update-${updateInfo.build}.apk` });
+    } catch (e) {
+      toast(errText(e));
+    }
+  }
+
   // ============ обработчики ============
   function bindUi() {
     $('#newChat').onclick = () => { newChat(); closeSidebar(); $('#input').focus(); };
@@ -1430,6 +1478,13 @@
     $('#impCancel').onclick = cancelImport;
     $('#transferClose').onclick = () => { cancelReceive(); $('#transferDialog').close(); };
     $('#transferDialog').addEventListener('close', cancelReceive);
+    $('#checkUpdate').onclick = () => checkUpdate();
+    $('#updateNow').onclick = applyUpdate;
+    $('#updateLater').onclick = () => {
+      if (updateInfo) localStorage.setItem(LS_SKIP_BUILD, String(updateInfo.build));
+      $('#updateBar').hidden = true;
+    };
+    setTimeout(() => checkUpdate({ silent: true }), 3000);
     // Файлы от модели: «Открыть» показывает содержимое в приложении, «Скачать» на Android сохраняет нативно
     $('#messages').addEventListener('click', (e) => {
       const ask = e.target.closest('[data-ask]');

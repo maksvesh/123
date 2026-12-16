@@ -459,3 +459,10 @@ select {
 .ask-opts { display: flex; flex-wrap: wrap; gap: 6px; }
 .ask-free { display: flex; gap: 6px; }
 .ask-free input { flex: 1; min-width: 0; }
+
+/* полоса «доступно обновление» */
+.update-bar { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 50; display: flex; gap: 8px;
+  align-items: center; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--border);
+  border-radius: 12px; padding: 10px 12px; box-shadow: 0 6px 20px rgba(0, 0, 0, .25); }
+.update-bar[hidden] { display: none; }
+.update-bar span { flex: 1; min-width: 160px; }

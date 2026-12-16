@@ -109,6 +109,7 @@
       <label class="check"><input name="allowQuestions" type="checkbox"> Модель может задавать уточняющие вопросы</label>
       <div class="row">
         <button type="button" id="transferBtn" class="ghost">Перенос чатов</button>
+        <button type="button" id="checkUpdate" class="ghost">Проверить обновления</button>
         <input id="importFile" type="file" accept=".json,application/json" hidden>
       </div>
       <div class="account-box">
@@ -228,6 +229,12 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
+  <script src="version.js"></script>
   <script src="app.js"></script>
+  <div id="updateBar" class="update-bar" hidden>
+    <span id="updateText"></span>
+    <button type="button" id="updateNow">Обновить</button>
+    <button type="button" id="updateLater" class="ghost">Позже</button>
+  </div>
 </body>
 </html>

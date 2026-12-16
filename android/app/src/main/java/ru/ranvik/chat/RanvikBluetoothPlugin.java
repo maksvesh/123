@@ -13,6 +13,7 @@ import android.net.Uri;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.os.Build;
+import android.provider.Settings;
 
 import androidx.core.content.FileProvider;
 
@@ -33,8 +34,11 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.UUID;
@@ -148,6 +152,48 @@ public class RanvikBluetoothPlugin extends Plugin {
         } catch (Exception e) {
             call.reject("Не удалось сохранить: " + e.getMessage());
         }
+    }
+
+    /** Скачивает APK обновления и открывает системный установщик. */
+    @PluginMethod
+    public void installUpdate(PluginCall call) {
+        String url = call.getString("url");
+        String name = safeName(call.getString("name", "ranvik-update.apk"));
+        if (url == null) {
+            call.reject("Нет адреса обновления");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getContext().getPackageManager().canRequestPackageInstalls()) {
+            Intent allow = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getContext().getPackageName()));
+            allow.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(allow);
+            call.reject("Разрешите установку для Ranvik Chat в открывшемся окне и нажмите «Обновить» ещё раз.");
+            return;
+        }
+        getBridge().execute(() -> {
+            try {
+                File dir = new File(getContext().getCacheDir(), "updates");
+                dir.mkdirs();
+                File file = new File(dir, name);
+                HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setInstanceFollowRedirects(true);
+                try (InputStream in = conn.getInputStream(); OutputStream out = new FileOutputStream(file)) {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                conn.disconnect();
+                Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file);
+                Intent install = new Intent(Intent.ACTION_VIEW);
+                install.setDataAndType(uri, "application/vnd.android.package-archive");
+                install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(install);
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("Не удалось скачать обновление: " + e.getMessage());
+            }
+        });
     }
 
     /** Открывает системную папку «Загрузки», куда сохраняются файлы. */
