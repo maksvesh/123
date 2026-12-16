@@ -1460,11 +1460,11 @@
       btn.hidden = true;
       return;
     }
-    const rect = sel.getRangeAt(0).getBoundingClientRect();
     selectedQuote = text.slice(0, 2000);
     selectedMsgId = row.dataset.id;
-    btn.style.top = Math.max(8, rect.top - 46) + 'px';
-    btn.style.left = Math.max(8, Math.min(window.innerWidth - 220, rect.left)) + 'px';
+    // Кнопка внизу экрана, над полем ввода: системное меню выделения (Копировать / Выбрать все) её не перекрывает
+    const composer = document.querySelector('.composer');
+    btn.style.bottom = (composer ? composer.offsetHeight : 80) + 12 + 'px';
     btn.hidden = false;
   }
 
@@ -1952,13 +1952,16 @@
     };
 
     // Кнопка «Ответить на выделенное»
+    // Срабатываем при нажатии: выделение снимается раньше, чем пришёл бы click
     const selBtn = $('#selBtn');
-    selBtn.onclick = () => {
+    selBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (!selectedQuote || !selectedMsgId) return;
       setReplyDraft(selectedMsgId, selectedQuote);
       selBtn.hidden = true;
       const sel = window.getSelection();
       if (sel) sel.removeAllRanges();
-    };
+    });
     document.addEventListener('mouseup', () => setTimeout(checkSelection, 0));
     document.addEventListener('touchend', () => setTimeout(checkSelection, 200));
     document.addEventListener('selectionchange', () => {
