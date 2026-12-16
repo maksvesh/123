@@ -111,10 +111,20 @@
   function openFile(name, href) {
     const m = dataUrlParts(href);
     if (!m) { toast('Файл повреждён'); return; }
-    const bytes = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
     openedFile = { name, href };
+    const isImg = /^image\//.test(m[1] || '');
+    const img = $('#fileImage');
     $('#fileTitle').textContent = name;
-    $('#fileText').textContent = new TextDecoder().decode(bytes);
+    $('#fileText').hidden = isImg;
+    $('#fileCopy').hidden = isImg;
+    img.hidden = !isImg;
+    if (isImg) {
+      img.src = href;
+      img.alt = name;
+    } else {
+      const bytes = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
+      $('#fileText').textContent = new TextDecoder().decode(bytes);
+    }
     $('#fileFolder').hidden = !BT;
     $('#fileDialog').showModal();
   }
@@ -682,7 +692,7 @@
     if (/^file:/i.test(lang)) return fileCard(lang.slice(5), code);
     if (/^ask$/i.test(lang)) return askCard(code);
     const isPy = /^(python|py)$/i.test(lang);
-    const isWeb = /^(html?|css|js|javascript)$/i.test(lang);
+    const isWeb = /^(html?|css|js|javascript|svg)$/i.test(lang);
     const rec = isPy ? runOutputs.get(code) : null;
     let runBtn = '';
     if (isPy) runBtn = `<button data-run ${runCurrent ? 'disabled' : ''}>▶ Запустить</button>`;
@@ -723,7 +733,8 @@
   // Файл, который отправила модель: карточка со ссылкой на скачивание
   function fileCard(rawName, code) {
     const name = (rawName || '').trim().replace(/[\\/:*?"<>|]+/g, '_') || 'file.txt';
-    const href = 'data:text/plain;charset=utf-8;base64,' + utf8ToB64(code);
+    const mime = /\.svg$/i.test(name) ? 'image/svg+xml' : 'text/plain';
+    const href = `data:${mime};charset=utf-8;base64,` + utf8ToB64(code);
     return `<div class="filecard">
       <span>📄 ${esc(name)} <span class="hint">(${code.length} симв.)</span></span>
       <button type="button" class="dl" data-open>Открыть</button>
@@ -1892,6 +1903,11 @@
       }
     };
     $('#fileClose').onclick = () => $('#fileDialog').close();
+    $('#fileDialog').addEventListener('close', () => {
+      const img = $('#fileImage');
+      img.removeAttribute('src');
+      img.hidden = true;
+    });
     $('#fileFolder').onclick = async () => {
       try {
         await BT.openDownloads();
@@ -1918,6 +1934,10 @@
     });
 
     $('#messages').onclick = (e) => {
+      const attImg = e.target.closest('.atts img');
+      if (attImg) { openFile(attImg.alt || 'image', attImg.src); return; }
+      const runImg = e.target.closest('.run-img');
+      if (runImg) { openFile('график.png', runImg.src); return; }
       const copyEl = e.target.closest('[data-copy]');
       if (copyEl) {
         copyText(copyEl.closest('.code').querySelector('code').textContent);
