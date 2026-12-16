@@ -20,6 +20,8 @@
     useMemory: true,
     allowFiles: true,
     allowQuestions: true,
+    hideSensitive: true,
+    hideList: '',
     modelLists: {
       ranvik: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-flash'],
       gigachat: [],
@@ -37,6 +39,15 @@
     '{"question":"текст вопроса","options":["вариант 1","вариант 2"]}. ' +
     'Поле options необязательно, если указано — от 2 до 4 коротких вариантов. ' +
     'Не спрашивай без необходимости: если можно разумно выбрать самому, сделай это и скажи, что выбрал.';
+
+  const PII_INSTRUCTION =
+    'В сообщениях пользователя личные данные и ключи заменены заглушками вида [[PII_1]]. ' +
+    'Используй заглушки как есть: копируй их точно, не угадывай и не пытайся восстановить значение. ' +
+    'Заглушки будут заменены на настоящие значения у пользователя.';
+
+  const COMPACT_TOKENS = 95000;   // порог, после которого старые сообщения сжимаются
+  const KEEP_TOKENS = 20000;      // последние сообщения, которые остаются без сжатия (не меньше двух)
+  const CHARS_PER_TOKEN = 3;      // грубая оценка для русского и смешанного текста
 
   const MAX_TEXT_CHARS = 200000;
   const MAX_IMAGE_SIDE = 1600;
@@ -603,6 +614,7 @@
   }
 
   function renderMarkdown(src) {
+    src = restoreSecrets(src);
     let html = '';
     const re = /```([^\n`]*)\n([\s\S]*?)```/g;
     let last = 0;
@@ -679,8 +691,104 @@
   }
 
   // ============ запрос к API ============
+  // ============ личные данные и ключи: не отправляем модели, подставляем обратно ============
+  // Настоящие значения хранятся в vault (локально и в синхронизации аккаунта), в API уходят заглушки.
+  let vault = { n: 0, byValue: {}, values: {} };
+
+  function normalizeVault(v) {
+    const out = { n: Number(v && v.n) || 0, byValue: {}, values: {} };
+    for (const [id, val] of Object.entries((v && v.values) || {})) {
+      if (typeof val === 'string' && val) {
+        out.values[id] = val;
+        out.byValue[val] = id;
+      }
+    }
+    return out;
+  }
+
+  function mergeVault(a, b) {
+    const out = normalizeVault(a);
+    for (const [id, val] of Object.entries(normalizeVault(b).values)) {
+      if (!out.values[id] && !out.byValue[val]) {
+        out.values[id] = val;
+        out.byValue[val] = id;
+      }
+    }
+    out.n = Math.max(out.n, normalizeVault(b).n, ...Object.keys(out.values).map((id) => Number(id.slice(4)) || 0));
+    return out;
+  }
+
+  function persistVault() {
+    kvSet('vault', vault).catch(() => toast('Не удалось сохранить данные защиты.'));
+    scheduleSync();
+  }
+
+  function luhnOk(text) {
+    const digits = text.replace(/\D/g, '');
+    if (digits.length < 13 || digits.length > 19) return false;
+    let sum = 0;
+    let dbl = false;
+    for (let i = digits.length - 1; i >= 0; i--) {
+      let d = Number(digits[i]);
+      if (dbl) { d *= 2; if (d > 9) d -= 9; }
+      sum += d;
+      dbl = !dbl;
+    }
+    return sum % 10 === 0;
+  }
+
+  const PII_PATTERNS = [
+    { re: /(?<=(?:ключ|key|token|токен|пароль|password|secret|секрет)\s*[:=]\s*)[^\s"'`,;]{6,}/gi },
+    { re: /\bsk-[A-Za-z0-9_-]{12,}/g },
+    { re: /\bAIza[0-9A-Za-z_-]{20,}/g },
+    { re: /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g },
+    { re: /(?<!\d)(?:\+7|8)[\s(-]*\d{3}[\s)-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}(?!\d)/g },
+    { re: /(?<!\d)(?:\d[ -]?){13,19}(?!\d)/g, check: luhnOk },
+    { re: /(?<=(?:паспорт|passport)[^\n\d]{0,20})\d{4} ?\d{6}/gi },
+    { re: /(?<=(?:снилс|snils)[^\n\d]{0,10})\d{3}-\d{3}-\d{3} ?\d{2}/gi },
+    { re: /(?<=(?:инн|inn)[^\n\d]{0,10})\d{10}(?:\d{2})?/gi },
+    { re: /\bRU\d{2}[0-9A-Z]{16,30}\b/g },
+  ];
+
+  function explicitSecrets() {
+    const list = [settings.apiKey, settings.gigaSecret, ...String(settings.hideList || '').split('\n')]
+      .map((v) => (v || '').trim())
+      .filter((v) => v.length >= 3);
+    return [...new Set(list)].sort((a, b) => b.length - a.length);
+  }
+
+  function piiToken(value) {
+    if (!vault.byValue[value]) {
+      vault.n += 1;
+      const id = 'PII_' + vault.n;
+      vault.byValue[value] = id;
+      vault.values[id] = value;
+      persistVault();
+    }
+    return `[[${vault.byValue[value]}]]`;
+  }
+
+  // Заменяет личные данные и ключи на заглушки
+  function redactText(text) {
+    if (!settings.hideSensitive || !text) return text;
+    let out = text;
+    for (const v of explicitSecrets()) {
+      if (out.includes(v)) out = out.split(v).join(piiToken(v));
+    }
+    for (const p of PII_PATTERNS) {
+      out = out.replace(p.re, (m) => (p.check && !p.check(m) ? m : piiToken(m)));
+    }
+    return out;
+  }
+
+  // Подставляет настоящие значения вместо заглушек (для показа пользователю и файлов)
+  function restoreSecrets(text) {
+    if (!text || !text.includes('[[PII_')) return text;
+    return text.replace(/\[\[PII_(\d+)\]\]/g, (m, n) => (vault.values['PII_' + n] !== undefined ? vault.values['PII_' + n] : m));
+  }
+
   function toApi(m) {
-    if (m.role === 'assistant') return { role: 'assistant', content: m.content };
+    if (m.role === 'assistant') return { role: 'assistant', content: redactText(m.content) };
     let text = m.content || '';
     const images = [];
     for (const a of m.attachments || []) {
@@ -694,6 +802,7 @@
       const who = m.replyTo.role === 'assistant' ? 'ассистента' : 'пользователя';
       text = `Пользователь отвечает на фрагмент сообщения ${who}:\n"""\n${m.replyTo.quote}\n"""\n\n${text}`;
     }
+    text = redactText(text);
     if (!images.length) return { role: 'user', content: text };
     const parts = [];
     if (text) parts.push({ type: 'text', text });
@@ -706,14 +815,19 @@
     let system = (settings.system || '').trim();
     if (settings.allowFiles) system += (system ? '\n\n' : '') + FILE_INSTRUCTION;
     if (settings.allowQuestions) system += (system ? '\n\n' : '') + ASK_INSTRUCTION;
+    if (settings.hideSensitive) system += (system ? '\n\n' : '') + PII_INSTRUCTION;
+    if (chat.summary) system += (system ? '\n\n' : '') + 'Краткое содержание предыдущей части разговора:\n' + chat.summary;
     if (settings.useMemory && memory.length) {
       system += (system ? '\n\n' : '') +
         'Важные сведения, которые пользователь попросил запомнить:\n' +
         memory.map((m) => '- ' + m.text).join('\n');
     }
+    system = redactText(system);
     if (system) messages.push({ role: 'system', content: system });
-    for (const m of chat.messages) {
+    for (let i = 0; i < chat.messages.length; i++) {
+      const m = chat.messages[i];
       if (m === upTo) break;
+      if (i < (chat.compacted || 0)) continue; // уже в кратком содержании
       if (m.role === 'assistant' && !m.content) continue;
       messages.push(toApi(m));
     }
@@ -821,11 +935,87 @@
     return parser.end();
   }
 
+  // Оценка токенов одного сообщения (символы / 3)
+  function messageTokens(m) {
+    let chars = (m.content || '').length;
+    for (const a of m.attachments || []) chars += (a.text || '').length;
+    return Math.ceil(chars / CHARS_PER_TOKEN);
+  }
+
+  // Размер истории без уже сжатой части (плюс краткое содержание)
+  function estimateTokens(chat) {
+    let tokens = Math.ceil((chat.summary || '').length / CHARS_PER_TOKEN);
+    for (let i = chat.compacted || 0; i < chat.messages.length; i++) tokens += messageTokens(chat.messages[i]);
+    return tokens;
+  }
+
+  // Индекс, с которого начинается хвост, остающийся без сжатия (хвост не меньше KEEP_TOKENS и двух сообщений)
+  function keepFrom(chat) {
+    let tokens = 0;
+    let i = chat.messages.length;
+    while (i > 0) {
+      tokens += messageTokens(chat.messages[i - 1]);
+      i--;
+      if (chat.messages.length - i >= 2 && tokens >= KEEP_TOKENS) break;
+    }
+    return i;
+  }
+
+  // Сворачивает старые сообщения в краткое содержание. Хвост остаётся как есть.
+  async function compactChat(chat, signal) {
+    const cut = keepFrom(chat);
+    if (cut <= (chat.compacted || 0)) return false;
+    const old = chat.messages.slice(chat.compacted || 0, cut).filter((m) => m.content);
+    if (!old.length) return false;
+    const transcript = old
+      .map((m) => `${m.role === 'user' ? 'Пользователь' : 'Ассистент'}: ${m.content}`)
+      .join('\n\n');
+    const body = {
+      model: chat.model,
+      messages: [
+        {
+          role: 'system',
+          content: 'Ты сжимаешь историю разговора. Напиши краткое содержание на языке разговора: ' +
+            'факты о пользователе, его задачи и решения, важные имена, числа, названия файлов и ключевые фрагменты кода, ' +
+            'нерешённые вопросы. Без вступления, не длиннее 1500 слов.',
+        },
+        {
+          role: 'user',
+          content: (chat.summary ? 'Предыдущее краткое содержание:\n' + chat.summary + '\n\n' : '') +
+            'Новые сообщения:\n' + redactText(transcript),
+        },
+      ],
+    };
+    const text = (await complete(body, signal, () => {})).trim();
+    if (!text) return false;
+    chat.summary = text;
+    chat.compacted = cut;
+    persistChats();
+    toast('Старые сообщения сжаты в краткое содержание');
+    return true;
+  }
+
+  // После редактирования или перегенерации: если сжатая часть удалена, сбрасываем сжатие
+  function afterTruncate(chat) {
+    if ((chat.compacted || 0) > chat.messages.length) {
+      chat.compacted = 0;
+      chat.summary = '';
+    }
+  }
+
   async function generate(chat, assistant) {
     setBusy(true);
     renderMessages(true);
     const ctrl = new AbortController();
     abortCtrl = ctrl;
+    if (estimateTokens(chat) > COMPACT_TOKENS) {
+      try {
+        await compactChat(chat, ctrl.signal);
+      } catch (e) {
+        if (ctrl.signal.aborted) { setBusy(false); return; }
+        toast('Не удалось сжать историю: ' + errText(e));
+      }
+    }
     const body = buildPayload(chat, assistant);
     const aborted = new Promise((_, reject) => {
       ctrl.signal.addEventListener('abort', () => {
@@ -920,6 +1110,7 @@
     const idx = chat.messages.findIndex((m) => m.id === msgId);
     if (idx < 0) return;
     chat.messages = chat.messages.slice(0, idx);
+    afterTruncate(chat);
     chat.model = currentModel();
     const a = newAssistant(chat);
     chat.messages.push(a);
@@ -944,6 +1135,7 @@
     m.content = content;
     m.edited = true;
     chat.messages = chat.messages.slice(0, idx + 1);
+    afterTruncate(chat);
     chat.model = currentModel();
     const a = newAssistant(chat);
     chat.messages.push(a);
@@ -1017,6 +1209,8 @@
     f.useMemory.checked = !!settings.useMemory;
     f.allowFiles.checked = !!settings.allowFiles;
     f.allowQuestions.checked = !!settings.allowQuestions;
+    f.hideSensitive.checked = !!settings.hideSensitive;
+    f.hideList.value = settings.hideList || '';
     f.dataset.provider = settings.provider;
     $('#tempVal').textContent = settings.temperature;
     $('#fetchStatus').textContent = '';
@@ -1040,6 +1234,8 @@
       useMemory: f.useMemory.checked,
       allowFiles: f.allowFiles.checked,
       allowQuestions: f.allowQuestions.checked,
+      hideSensitive: f.hideSensitive.checked,
+      hideList: f.hideList.value,
     };
   }
 
@@ -1656,7 +1852,7 @@
 
   function syncPayload() {
     const { apiKey, gigaSecret, ...safeSettings } = settings; // секреты на сервер не отправляем
-    return { chats, memory, settings: safeSettings };
+    return { chats, memory, settings: safeSettings, vault };
   }
 
   // Применить данные с сервера локально (без обратной отправки)
@@ -1664,6 +1860,10 @@
     const p = r.payload || {};
     chats = Array.isArray(p.chats) ? p.chats : [];
     memory = Array.isArray(p.memory) ? p.memory : [];
+    if (p.vault && typeof p.vault === 'object') {
+      vault = mergeVault(vault, p.vault);
+      kvSet('vault', vault).catch(() => {});
+    }
     for (const c of chats) {
       for (const m of c.messages || []) if (!m.id) m.id = uid();
     }
@@ -1891,6 +2091,7 @@
     try {
       chats = (await kvGet('chats')) || [];
       memory = (await kvGet('memory')) || [];
+      vault = normalizeVault(await kvGet('vault'));
     } catch {
       chats = [];
       memory = [];
