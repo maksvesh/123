@@ -579,12 +579,92 @@
     return html;
   }
 
+  // Запуск Python: код выполняется в песочнице pyrunner.html (без доступа к данным приложения)
+  const runOutputs = new Map(); // код -> { id, text, state: 'running' | 'done' | 'timeout' }
+  const RUN_TIMEOUT_MS = 120000; // первый запуск скачивает Pyodide (~10 МБ)
+  let runFrame = null;
+  let runFrameReady = false;
+  let runCurrent = null;
+  let runCounter = 0;
+  let runTimer = null;
+
+  function runnerFrame() {
+    if (!runFrame) {
+      runFrameReady = false;
+      runFrame = document.createElement('iframe');
+      runFrame.src = 'pyrunner.html';
+      runFrame.setAttribute('sandbox', 'allow-scripts');
+      runFrame.hidden = true;
+      document.body.appendChild(runFrame);
+    }
+    return runFrame;
+  }
+
+  function dropRunner() {
+    if (runFrame) runFrame.remove();
+    runFrame = null;
+    runFrameReady = false;
+  }
+
+  function finishRun(state, extra) {
+    clearTimeout(runTimer);
+    const rec = runCurrent;
+    if (!rec) return;
+    if (extra) rec.text += extra;
+    rec.state = state;
+    runCurrent = null;
+    renderMessages(false);
+  }
+
+  function runCode(code) {
+    if (runCurrent) { toast('Дождитесь окончания запуска'); return; }
+    const rec = { id: ++runCounter, text: '', state: 'running' };
+    runCurrent = rec;
+    runOutputs.set(code, rec);
+    renderMessages(false);
+    const f = runnerFrame();
+    const post = () => f.contentWindow.postMessage({ id: rec.id, code }, '*');
+    if (runFrameReady) post();
+    else rec.pendingPost = post;
+    runTimer = setTimeout(() => {
+      dropRunner();
+      finishRun('timeout', '\nОстановлено: больше 2 минут');
+    }, RUN_TIMEOUT_MS);
+  }
+
+  window.addEventListener('message', (e) => {
+    if (!runFrame || e.source !== runFrame.contentWindow || !e.data) return;
+    const d = e.data;
+    if (d.type === 'ready') {
+      runFrameReady = true;
+      if (runCurrent && runCurrent.pendingPost) {
+        const p = runCurrent.pendingPost;
+        runCurrent.pendingPost = null;
+        p();
+      }
+      return;
+    }
+    if (!runCurrent || d.id !== runCurrent.id) return;
+    if (d.type === 'out' || d.type === 'err') {
+      runCurrent.text += d.text + '\n';
+      renderMessages(false);
+    } else if (d.type === 'done') {
+      finishRun('done');
+    }
+  });
+
   function codeBlock(lang, code) {
     if (/^file:/i.test(lang)) return fileCard(lang.slice(5), code);
     if (/^ask$/i.test(lang)) return askCard(code);
+    const isPy = /^(python|py)$/i.test(lang);
+    const rec = isPy ? runOutputs.get(code) : null;
+    const runBtn = isPy ? `<button data-run ${runCurrent ? 'disabled' : ''}>▶ Запустить</button>` : '';
+    const out = rec
+      ? `<pre class="run-out">${esc(rec.text || (rec.state === 'running' ? 'Выполняется…' : '(нет вывода)'))}</pre>`
+      : '';
     return `<div class="code">
-      <div class="code-head"><span>${esc(lang || 'code')}</span><button data-copy>Копировать</button></div>
-      <pre><code>${esc(code)}</code></pre>
+      <div class="code-head"><span>${esc(lang || 'code')}</span><span class="code-btns">${runBtn}<button data-copy>Копировать</button></span></div>
+      <pre><code>${esc(code)}</code></pre>${out}
     </div>`;
   }
 
@@ -1807,6 +1887,11 @@
       const copyEl = e.target.closest('[data-copy]');
       if (copyEl) {
         copyText(copyEl.closest('.code').querySelector('code').textContent);
+        return;
+      }
+      const runEl = e.target.closest('[data-run]');
+      if (runEl) {
+        runCode(runEl.closest('.code').querySelector('code').textContent);
         return;
       }
       const btn = e.target.closest('[data-act]');

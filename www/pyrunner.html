@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Песочница для запуска Python. Открыта без доступа к хранилищу и страницам приложения (sandbox="allow-scripts"),
+     сеть ограничена загрузкой Pyodide с cdn.jsdelivr.net. -->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src https://cdn.jsdelivr.net; img-src data:">
+<title>Python</title>
+</head>
+<body>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js"></script>
+<script>
+  let pyPromise = null;
+  let current = null;
+  const send = (msg) => parent.postMessage(msg, '*');
+
+  function getPy() {
+    if (!pyPromise) {
+      pyPromise = loadPyodide({
+        stdout: (t) => send({ id: current, type: 'out', text: t }),
+        stderr: (t) => send({ id: current, type: 'err', text: t }),
+      }).catch((err) => { pyPromise = null; throw err; });
+    }
+    return pyPromise;
+  }
+
+  window.addEventListener('message', async (e) => {
+    if (e.source !== parent || !e.data || typeof e.data.code !== 'string') return;
+    const id = e.data.id;
+    current = id;
+    try {
+      const py = await getPy();
+      const res = await py.runPythonAsync(e.data.code);
+      if (res !== undefined && res !== null) send({ id, type: 'out', text: String(res) });
+    } catch (err) {
+      send({ id, type: 'err', text: String(err && err.message ? err.message : err) });
+    }
+    send({ id, type: 'done' });
+  });
+
+  send({ type: 'ready' });
+</script>
+</body>
+</html>
