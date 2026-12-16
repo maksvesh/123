@@ -224,7 +224,8 @@
   const apiBase = (cfg = settings) => (isGiga(cfg)
     ? GIGA_API_URL
     : (cfg.baseUrl || RANVIK_DEFAULT_URL).trim().replace(/\/+$/, ''));
-  const modelList = () => settings.modelLists[settings.provider] || [];
+  // Для GigaChat список фиксированный: только модели из документации Сбера
+  const modelList = () => (isGiga() ? [...DEFAULT_SETTINGS.modelLists.gigachat] : settings.modelLists[settings.provider] || []);
 
   function hasCredentials() {
     return isGiga() ? !!(settings.gigaClientId && settings.gigaSecret) : !!settings.apiKey.trim();
@@ -1259,7 +1260,7 @@
       const ids = await listModels(cfg);
       settings.modelLists[cfg.provider] = ids;
       persistSettings();
-      status.textContent = `Загружено моделей: ${ids.length}`;
+      status.textContent = `Загружено моделей: ${modelList().length}`;
     } catch (e) {
       status.textContent = 'Список не получен: ' + e.message + '. Введите название вручную.';
     }
