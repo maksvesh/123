@@ -1386,6 +1386,21 @@
       touchX = null;
       if (dx < -60 && Math.abs(dy) < 50) closeSidebar();
     });
+    // Свайп вправо от левого края открывает список чатов (касание должно начинаться у края)
+    let edgeX = null;
+    let edgeY = null;
+    $('.main').addEventListener('touchstart', (e) => {
+      const x = e.touches[0].clientX;
+      edgeX = x <= 60 ? x : null;
+      edgeY = e.touches[0].clientY;
+    }, { passive: true });
+    $('.main').addEventListener('touchend', (e) => {
+      if (edgeX === null) return;
+      const dx = e.changedTouches[0].clientX - edgeX;
+      const dy = e.changedTouches[0].clientY - edgeY;
+      edgeX = null;
+      if (dx > 60 && Math.abs(dy) < 50) $('#sidebar').classList.add('open');
+    });
     $('.main').addEventListener('click', (e) => {
       if (e.target.closest('#menuBtn')) return;
       if (sidebar.classList.contains('open')) closeSidebar();
