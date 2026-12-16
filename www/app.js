@@ -5,6 +5,8 @@
   const RANVIK_DEFAULT_URL = 'https://api.ranvik.ru/v1';
   const GIGA_OAUTH_URL = 'https://ngw.devices.sberbank.ru:9443/api/v2/oauth';
   const GIGA_API_URL = 'https://gigachat.devices.sberbank.ru/api/v1';
+  // GigaChat 3 Ultra доступна только на этом адресе
+  const GIGA_ULTRA_URL = 'https://api.giga.chat/v1';
 
   const DEFAULT_SETTINGS = {
     provider: 'ranvik',
@@ -221,8 +223,8 @@
 
   // ============ провайдеры ============
   const isGiga = (cfg = settings) => cfg.provider === 'gigachat';
-  const apiBase = (cfg = settings) => (isGiga(cfg)
-    ? GIGA_API_URL
+  const apiBase = (cfg = settings, model = '') => (isGiga(cfg)
+    ? (/ultra/i.test(model) ? GIGA_ULTRA_URL : GIGA_API_URL)
     : (cfg.baseUrl || RANVIK_DEFAULT_URL).trim().replace(/\/+$/, ''));
   // Для GigaChat список фиксированный: только модели из документации Сбера
   const modelList = () => (isGiga() ? [...DEFAULT_SETTINGS.modelLists.gigachat] : settings.modelLists[settings.provider] || []);
@@ -911,7 +913,7 @@
   }
 
   async function complete(body, signal, onDelta) {
-    const res = await fetch(apiBase() + '/chat/completions', {
+    const res = await fetch(apiBase(settings, body.model) + '/chat/completions', {
       method: 'POST',
       signal,
       headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
