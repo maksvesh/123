@@ -196,6 +196,22 @@ public class RanvikBluetoothPlugin extends Plugin {
         });
     }
 
+    /** Удаляет скачанные установщики обновлений из кэша. */
+    @PluginMethod
+    public void cleanupUpdates(PluginCall call) {
+        deleteRecursively(new File(getContext().getCacheDir(), "updates"));
+        call.resolve();
+    }
+
+    private static void deleteRecursively(File f) {
+        if (f == null || !f.exists()) return;
+        File[] children = f.listFiles();
+        if (children != null) {
+            for (File c : children) deleteRecursively(c);
+        }
+        f.delete();
+    }
+
     /** Открывает системную папку «Загрузки», куда сохраняются файлы. */
     @PluginMethod
     public void openDownloads(PluginCall call) {

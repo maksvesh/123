@@ -1846,6 +1846,8 @@
   // ============ запуск ============
   async function init() {
     bindUi();
+    // установщики обновлений удаляем при следующем запуске (Android не сообщает, когда установка закончилась)
+    if (BT) BT.cleanupUpdates().catch(() => {});
     try {
       const stored = JSON.parse(localStorage.getItem(LS_SETTINGS) || '{}');
       settings = { ...structuredClone(DEFAULT_SETTINGS), ...stored };
