@@ -93,6 +93,7 @@
     openedFile = { name, href };
     $('#fileTitle').textContent = name;
     $('#fileText').textContent = new TextDecoder().decode(bytes);
+    $('#fileFolder').hidden = !BT;
     $('#fileDialog').showModal();
   }
 
@@ -1410,6 +1411,13 @@
       }
     };
     $('#fileClose').onclick = () => $('#fileDialog').close();
+    $('#fileFolder').onclick = async () => {
+      try {
+        await BT.openDownloads();
+      } catch (err) {
+        toast(errText(err));
+      }
+    };
 
     // Окна закрываются кликом вне их области, как и клавишей Esc.
     // detail === 0 — клик с клавиатуры (Enter/пробел), координаты у него нулевые, его пропускаем.

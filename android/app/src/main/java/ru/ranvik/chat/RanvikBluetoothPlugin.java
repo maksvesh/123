@@ -150,6 +150,26 @@ public class RanvikBluetoothPlugin extends Plugin {
         }
     }
 
+    /** Открывает системную папку «Загрузки», куда сохраняются файлы. */
+    @PluginMethod
+    public void openDownloads(PluginCall call) {
+        Intent view = new Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS);
+        view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (view.resolveActivity(getContext().getPackageManager()) == null) {
+            // запасной вариант: корень внутреннего хранилища через «Файлы»
+            view = new Intent(Intent.ACTION_VIEW);
+            view.setDataAndType(Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload"),
+                    "vnd.android.document/directory");
+            view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
+        try {
+            getActivity().startActivity(view);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Не удалось открыть «Загрузки». Откройте приложение «Файлы» вручную.");
+        }
+    }
+
     private void shareBytes(String name, String mime, byte[] bytes) throws IOException {
         File dir = new File(getContext().getCacheDir(), "exports");
         dir.mkdirs();
