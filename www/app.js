@@ -185,6 +185,7 @@
     const t = $('#toast');
     t.textContent = msg;
     t.hidden = false;
+    if (typeof placeUpdateBar === 'function') placeUpdateBar(); // поверх открытых окон
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { t.hidden = true; }, 3200);
   }
@@ -1752,10 +1753,11 @@
   // Плашка обновления поверх окон: пока открыто модальное окно, остальная страница недоступна (inert),
   // поэтому плашку переносим внутрь самого верхнего открытого окна. Когда окно закрывается — возвращаем.
   function placeUpdateBar() {
-    const bar = $('#updateBar');
     const opened = [...document.querySelectorAll('dialog[open]')];
     const host = opened.length ? opened[opened.length - 1] : document.body;
-    if (bar.parentElement !== host) host.appendChild(bar);
+    for (const el of [$('#updateBar'), $('#toast')]) {
+      if (el && el.parentElement !== host) host.appendChild(el);
+    }
   }
   function setUpdateBar(on) {
     $('#updateBar').hidden = !on;
@@ -1965,16 +1967,13 @@
     document.addEventListener('mouseup', () => setTimeout(checkSelection, 0));
     document.addEventListener('touchend', () => setTimeout(checkSelection, 200));
     // Выделение меняется и при перетаскивании маркеров Android (без touchend) — проверяем после паузы
-    let selTimer = null;
     document.addEventListener('selectionchange', () => {
       const sel = window.getSelection();
       if (!sel || !sel.toString().trim()) {
-        clearTimeout(selTimer);
         selBtn.hidden = true;
         return;
       }
-      clearTimeout(selTimer);
-      selTimer = setTimeout(checkSelection, 300);
+      checkSelection(); // кнопка появляется сразу, вместе с системным меню выделения
     });
 
     const sf = $('#settingsForm');
