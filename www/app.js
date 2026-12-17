@@ -844,8 +844,75 @@
     });
   }
 
+  // ============ архивы: ZIP, TAR, TAR.GZ/TGZ, GZ — читаем содержимое и отдаём модели как текст ============
+  const ARCHIVE_EXT = /\.(zip|tar|tgz|tar\.gz|gz)$/i;
+  const UNSUPPORTED_ARCHIVE = /\.(rar|7z|xz|bz2|lzh|cab|iso)$/i;
+  const ARCHIVE_MAX_ENTRIES = 300;
+
+  const looksText = (u8) => !u8.subarray(0, Math.min(u8.length, 4096)).includes(0);
+
+  async function gunzipBytes(u8) {
+    if (typeof DecompressionStream === 'undefined') throw new Error('Этот браузер не умеет распаковывать gzip');
+    const stream = new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+
+  function parseTar(u8) {
+    const out = [];
+    const dec = new TextDecoder();
+    let off = 0;
+    while (off + 512 <= u8.length && out.length < ARCHIVE_MAX_ENTRIES) {
+      const h = u8.subarray(off, off + 512);
+      if (h.every((b) => b === 0)) break;
+      const field = (a, b) => dec.decode(h.subarray(a, b)).replace(/\0.*$/s, '').trim();
+      const prefix = field(345, 500);
+      const name = (prefix ? prefix + '/' : '') + field(0, 100);
+      const size = parseInt(field(124, 136) || '0', 8) || 0;
+      const type = h[156];
+      if (type === 0 || type === 48) out.push({ name, data: u8.subarray(off + 512, off + 512 + size) });
+      off += 512 + Math.ceil(size / 512) * 512;
+    }
+    return out;
+  }
+
+  async function unzipBytes(u8) {
+    if (!window.JSZip) throw new Error('Не загрузилась поддержка ZIP');
+    const zip = await JSZip.loadAsync(u8);
+    const out = [];
+    for (const [name, f] of Object.entries(zip.files)) {
+      if (f.dir || out.length >= ARCHIVE_MAX_ENTRIES) continue;
+      out.push({ name, data: await f.async('uint8array') });
+    }
+    return out;
+  }
+
+  async function readArchive(file) {
+    const n = file.name.toLowerCase();
+    const u8 = new Uint8Array(await file.arrayBuffer());
+    if (n.endsWith('.zip')) return unzipBytes(u8);
+    if (n.endsWith('.tgz') || n.endsWith('.tar.gz')) return parseTar(await gunzipBytes(u8));
+    if (n.endsWith('.tar')) return parseTar(u8);
+    return [{ name: file.name.replace(/\.gz$/i, ''), data: await gunzipBytes(u8) }];
+  }
+
+  async function archiveToText(file) {
+    const entries = await readArchive(file);
+    let text = `Архив ${file.name}, файлов: ${entries.length}\nСодержимое:\n` +
+      entries.map((e) => `- ${e.name} (${e.data.length} байт)`).join('\n');
+    const dec = new TextDecoder();
+    for (const e of entries) {
+      if (!looksText(e.data)) continue;
+      text += `\n\n[Файл в архиве: ${e.name}]\n` + dec.decode(e.data);
+      if (text.length > MAX_TEXT_CHARS) break;
+    }
+    if (text.length > MAX_TEXT_CHARS) text = text.slice(0, MAX_TEXT_CHARS) + '\n[…архив обрезан]';
+    return { kind: 'text', name: file.name, text };
+  }
+
   async function readAttachment(file) {
     if (file.size > MAX_FILE_BYTES) throw new Error(`${file.name}: больше 10 МБ`);
+    if (UNSUPPORTED_ARCHIVE.test(file.name)) throw new Error(`${file.name}: этот архив пока не поддерживается, сохраните как ZIP или TAR.GZ`);
+    if (ARCHIVE_EXT.test(file.name) && !file.type.startsWith('image/')) return archiveToText(file);
     if (file.type.startsWith('image/')) {
       return { kind: 'image', name: file.name, dataUrl: await fileToImageDataUrl(file) };
     }
@@ -855,6 +922,22 @@
       return { kind: 'text', name: file.name, text };
     }
     return { kind: 'file', name: file.name, mime: file.type || 'application/octet-stream' };
+  }
+
+  // Скачать все файлы библиотеки одним ZIP
+  async function zipLibrary() {
+    if (!libItems.length) { toast('Пока нечего архивировать'); return; }
+    if (!window.JSZip) { toast('Не загрузилась поддержка ZIP'); return; }
+    const zip = new JSZip();
+    const used = new Map();
+    for (const it of libItems) {
+      const count = (used.get(it.name) || 0) + 1;
+      used.set(it.name, count);
+      const name = count > 1 ? it.name.replace(/(\.[^.]*)?$/, ` (${count})$1`) : it.name;
+      zip.file(name, dataUrlParts(it.href)[2], { base64: true });
+    }
+    const b64 = await zip.generateAsync({ type: 'base64' });
+    saveFileLink(`файлы-${libTab}.zip`, 'data:application/zip;base64,' + b64);
   }
 
   async function onFilesPicked(e) {
@@ -1820,6 +1903,7 @@
     $('#openMemory').onclick = () => { renderMemory(); $('#memoryDialog').showModal(); };
     $('#openLibrary').onclick = () => { renderLibrary(); $('#libDialog').showModal(); };
     $('#libClose').onclick = () => $('#libDialog').close();
+    $('#libZip').onclick = () => zipLibrary();
     $('#libDialog').addEventListener('click', (e) => {
       const tab = e.target.closest('[data-lib]');
       if (tab) { libTab = tab.dataset.lib; renderLibrary(); return; }
