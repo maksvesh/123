@@ -1608,6 +1608,11 @@
     Object.assign(settings, v);
     settings.model = v.model || (v.provider === 'gigachat' ? 'GigaChat' : DEFAULT_SETTINGS.model);
     persistSettings();
+    const cur = activeChat(); // модель текущего чата тоже обновляем, иначе вверху остаётся старая
+    if (cur) {
+      cur.model = settings.model;
+      persistChats();
+    }
     $('#settingsDialog').close();
     renderAll(true);
     toast('Настройки сохранены');
