@@ -280,7 +280,9 @@
     ? (/ultra/i.test(model) ? GIGA_ULTRA_URL : GIGA_API_URL)
     : (cfg.baseUrl || RANVIK_DEFAULT_URL).trim().replace(/\/+$/, ''));
   // Для GigaChat список фиксированный: только модели из документации Сбера
-  const modelList = () => (isGiga() ? [...DEFAULT_SETTINGS.modelLists.gigachat] : settings.modelLists[settings.provider] || []);
+  // Список моделей выбранного провайдера (для GigaChat — фиксированный набор из документации)
+  const providerModels = (p) => (p === 'gigachat' ? [...DEFAULT_SETTINGS.modelLists.gigachat] : [...(settings.modelLists[p] || [])]);
+  const modelList = () => providerModels(settings.provider);
 
   function hasCredentials() {
     return isGiga() ? !!(settings.gigaClientId && settings.gigaSecret) : !!settings.apiKey.trim();
@@ -545,9 +547,11 @@
 
   // ============ выбор модели ============
   let pickerCallback = null;
+  let pickerProvider = null; // провайдер, чей список показываем (из формы настроек)
   let pickerCurrent = '';
 
-  function openModelPicker(current, callback) {
+  function openModelPicker(current, callback, provider) {
+    pickerProvider = provider || null;
     pickerCallback = callback;
     pickerCurrent = current || '';
     $('#modelSearch').value = '';
@@ -558,7 +562,7 @@
 
   function renderModelOptions() {
     const q = $('#modelSearch').value.trim().toLowerCase();
-    const all = modelList();
+    const all = providerModels(pickerProvider || settings.provider);
     const list = q ? all.filter((id) => id.toLowerCase().includes(q)) : all;
     $('#modelCount').textContent = all.length
       ? `Показано ${list.length} из ${all.length}`
@@ -1618,7 +1622,7 @@
       const ids = await listModels(cfg);
       settings.modelLists[cfg.provider] = ids;
       persistSettings();
-      status.textContent = `Загружено моделей: ${modelList().length}`;
+      status.textContent = `Загружено моделей: ${providerModels(cfg.provider).length}`;
     } catch (e) {
       status.textContent = 'Список не получен: ' + e.message + '. Введите название вручную.';
     }
@@ -2062,11 +2066,16 @@
 
     const sf = $('#settingsForm');
     sf.addEventListener('submit', onSettingsSubmit);
-    sf.provider.addEventListener('change', () => { sf.dataset.provider = sf.provider.value; });
+    sf.provider.addEventListener('change', () => {
+      sf.dataset.provider = sf.provider.value;
+      // Если текущая модель не из нового провайдера — берём первую его модель
+      const list = providerModels(sf.provider.value);
+      if (list.length && !list.includes(sf.model.value)) sf.model.value = list[0];
+    });
     sf.temperature.addEventListener('input', (e) => { $('#tempVal').textContent = e.target.value; });
     $('#settingsCancel').onclick = () => $('#settingsDialog').close();
     $('#fetchModels').onclick = fetchModels;
-    $('#pickModel').onclick = () => openModelPicker(sf.model.value, (v) => { sf.model.value = v; });
+    $('#pickModel').onclick = () => openModelPicker(sf.model.value, (v) => { sf.model.value = v; }, sf.provider.value);
     $('#transferBtn').onclick = openTransfer;
     $('#xferSave').onclick = saveTransferFile;
     $('#xferShare').onclick = shareTransferFile;
