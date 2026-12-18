@@ -1368,7 +1368,7 @@
   const LS_GH = 'rc.gh';
   const GH_API = 'https://api.github.com';
   const GH_READ_OPS = new Set(['list_repos', 'list_branches', 'list_commits', 'list_dir', 'get_file', 'list_issues', 'get_issue', 'list_pulls']);
-  const GH_WRITE_OPS = new Set(['create_branch', 'delete_branch', 'put_file', 'create_dir', 'delete_path', 'delete_file', 'move_file',
+  const GH_WRITE_OPS = new Set(['create_repo', 'create_branch', 'delete_branch', 'put_file', 'create_dir', 'delete_path', 'delete_file', 'move_file',
     'delete_folder', 'create_pr', 'merge_pr', 'close_pr', 'create_issue', 'comment_issue', 'close_issue']);
   const GH_MAX_ROUNDS = 6;
   const GH_MAX_CHARS = 20000;
@@ -1408,6 +1408,7 @@
       'Операции чтения: ' + reads + '.\n' +
       'Операции записи (файлы и issue): ' + writes + '. Для удаления файла или папки используй delete_path(repo, path, branch, message): сам определит, что это.\n' +
       (wantsPr ? 'Операции с ветками и pull request (пользователь их просит): ' + prWrites + '.\n' : '') +
+      'Новый репозиторий создаётся операцией create_repo(name, description, private) — по умолчанию приватный. ' +
       'Ты можешь создавать любые файлы (put_file, путь с папками — папки создаются сами) и удалять любые файлы и папки (delete_path) в разрешённых репозиториях. Пустую папку создай через create_dir(repo, path, branch, message) — она появится с файлом .gitkeep. ' +
       'ПО УМОЛЧАНИЮ работай с файлами прямо в основной ветке (branch = main), как коммитами в раздел Code. ' +
       'Не создавай ветки и pull request, если пользователь прямо об этом не просит.\n' +
@@ -1487,6 +1488,21 @@
     const label = `${o.op}${o.repo ? ' ' + o.repo : ''}`;
     try {
       if (o.op === 'list_repos') return `${label}:\n${ghRepoList().join('\n')}`;
+      if (o.op === 'create_repo') {
+        // репозитория ещё нет в списке разрешённых, поэтому проверку доступа пропускаем
+        const repo = await ghFetch('/user/repos', {
+          method: 'POST',
+          body: { name: o.name, description: o.description || '', private: o.private !== false, auto_init: true },
+        });
+        const list = ghRepoList();
+        if (!list.includes(repo.full_name)) list.push(repo.full_name);
+        settings.ghRepos = list.join('\n');
+        persistSettings();
+        const ta = $('#settingsForm').ghRepos;
+        if (ta) ta.value = settings.ghRepos;
+        return `${label}:\nРепозиторий создан: ${repo.full_name} (${repo.private ? 'приватный' : 'публичный'}) ${repo.html_url}\n` +
+          'Добавлен в список разрешённых. Если токен выдан только на выбранные репозитории, добавьте его в токен на GitHub.';
+      }
       if (!GH_READ_OPS.has(o.op) && !GH_WRITE_OPS.has(o.op)) throw new Error('неизвестная операция');
       if (!ghAllowed(o.repo)) throw new Error('репозиторий не разрешён в настройках');
       const r = o.repo;
