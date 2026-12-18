@@ -1371,6 +1371,7 @@
   const GH_MAX_ROUNDS = 6;
   const GH_MAX_CHARS = 20000;
   const ghDone = new Map();
+  const ghProg = new Map(); // что сейчас выполняется
   const ghOut = new Map(); // итоги выполненных операций, показываются под карточкой // текст карточки -> 'done' | 'cancel'
   let ghRounds = 0;
 
@@ -1450,6 +1451,19 @@
   }
 
   const ghPath = (p) => String(p || '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
+  // Все файлы внутри пути (рекурсивно) через contents API
+  async function ghListFiles(repo, path, branch) {
+    const ref = `?ref=${encodeURIComponent(branch)}`;
+    const data = await ghFetch(`/repos/${repo}/contents/${ghPath(path)}${ref}`);
+    if (!Array.isArray(data)) return [{ path: data.path, sha: data.sha }];
+    const out = [];
+    for (const item of data) {
+      if (item.type === 'dir') out.push(...(await ghListFiles(repo, item.path, branch)));
+      else if (item.type === 'file') out.push({ path: item.path, sha: item.sha });
+    }
+    return out;
+  }
+
   // Проверка после удаления: путь действительно отсутствует в ветке
   async function ghGone(repo, path, branch) {
     try {
@@ -1568,27 +1582,19 @@
           break;
         }
         case 'delete_folder': {
-          // каждый шаг подписан: при ошибке видно, какой именно запрос GitHub не принял
-          const step = (name, p) => p.catch((e) => { throw new Error(`шаг «${name}»: ${e.message}`); });
-          const prefix = String(o.path || '').replace(/^\/+|\/+$/g, '') + '/';
-          if (prefix === '/') throw new Error('укажите путь папки');
-          const ref = await step('получить ветку', ghFetch(`/repos/${r}/git/ref/heads/${ghPath(o.branch)}`));
-          const commit = await step('получить коммит', ghFetch(`/repos/${r}/git/commits/${ref.object.sha}`));
-          const tree = await step('получить дерево файлов', ghFetch(`/repos/${r}/git/trees/${commit.tree.sha}?recursive=1`));
-          const files = tree.tree.filter((t) => t.type === 'blob' && t.path.startsWith(prefix));
+          const dir = String(o.path || '').replace(/^\/+|\/+$/g, '');
+          if (!dir) throw new Error('укажите путь папки');
+          const files = await ghListFiles(r, dir, o.branch);
           if (!files.length) throw new Error('папка пуста или не найдена');
-          const newTree = await step('создать дерево без файлов', ghFetch(`/repos/${r}/git/trees`, {
-            method: 'POST',
-            body: { base_tree: commit.tree.sha, tree: files.map((f) => ({ path: f.path, mode: f.mode, type: 'blob', sha: null })) },
-          }));
-          const newCommit = await step('создать коммит', ghFetch(`/repos/${r}/git/commits`, {
-            method: 'POST',
-            body: { message: o.message || `Удаление папки ${prefix}`, tree: newTree.sha, parents: [ref.object.sha] },
-          }));
-          await step('обновить ветку', ghFetch(`/repos/${r}/git/refs/heads/${ghPath(o.branch)}`, { method: 'PATCH', body: { sha: newCommit.sha } }));
-          const dirGone = await ghGone(r, prefix, o.branch);
-          out = dirGone ? `Папка ${prefix} удалена: файлов ${files.length} (ветка ${o.branch}), проверено`
-            : `Удаление папки не подтвердилось: ${prefix} всё ещё есть в ветке ${o.branch}`;
+          const msg = o.message || `Удаление папки ${dir}`;
+          for (const f of files) {
+            await ghFetch(`/repos/${r}/contents/${ghPath(f.path)}`, {
+              method: 'DELETE', body: { message: msg, sha: f.sha, branch: o.branch },
+            });
+          }
+          const dirGone = await ghGone(r, dir, o.branch);
+          out = dirGone ? `Папка ${dir} удалена: файлов ${files.length} (ветка ${o.branch}), проверено`
+            : `Удаление папки не подтвердилось: ${dir} всё ещё есть в ветке ${o.branch}`;
           break;
         }
         case 'merge_pr':
@@ -1629,7 +1635,10 @@
     const writes = parseGhLines(code).filter((o) => GH_WRITE_OPS.has(o.op));
     const state = ghDone.get(code);
     let actions = '';
-    if (state === 'running') actions = '<div class="hint pad">⏳ Выполняется…</div>';
+    if (state === 'running') {
+      const prog = ghProg.get(code) || 'начинаю';
+      actions = `<div class="gh-running"><span class="gh-spin"></span><span>Выполняется: ${esc(prog)}</span></div>`;
+    }
     else if (state) actions = `<div class="hint pad">${state === 'done' ? '✓ Выполнено' : 'Отменено'}</div>`;
     const out = ghOut.get(code);
     if (out) actions += `<div class="gh-result"><div class="hint pad">Итог:</div><pre>${esc(out)}</pre></div>`;
@@ -1673,7 +1682,10 @@
     renderMessages(false);
     const results = [];
     for (const o of parseGhLines(code)) {
-      if (GH_READ_OPS.has(o.op) || GH_WRITE_OPS.has(o.op) || o.op === 'list_repos') results.push(await runGhOp(o));
+      if (!(GH_READ_OPS.has(o.op) || GH_WRITE_OPS.has(o.op) || o.op === 'list_repos')) continue;
+      ghProg.set(code, `${o.op}${o.path ? ' ' + o.path : ''}`);
+      renderMessages(false);
+      results.push(await runGhOp(o));
     }
     ghDone.set(code, 'done');
     ghOut.set(code, results.join('\n\n'));

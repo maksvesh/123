@@ -502,3 +502,8 @@ select {
 .ask-sum-row { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; border-bottom: 1px solid var(--border); }
 .ask-chosen { font-weight: 600; }
 .ask-nav { margin-top: 8px; }
+
+/* GitHub: индикатор выполнения */
+.gh-running { display: flex; align-items: center; gap: 8px; padding: 8px 12px; color: var(--muted); font-size: 13px; }
+.gh-spin { width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: gh-spin 0.8s linear infinite; flex-shrink: 0; }
+@keyframes gh-spin { to { transform: rotate(360deg); } }
