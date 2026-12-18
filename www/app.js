@@ -40,6 +40,7 @@
     'Если запрос неоднозначен и без уточнения нельзя дать точный ответ, задай один вопрос пользователю. ' +
     'Оформи вопрос блоком кода, первая строка которого: ```ask, а содержимое — JSON вида ' +
     '{"question":"текст вопроса","options":["вариант 1","вариант 2"]}. ' +
+    'Если нужно уточнить несколько вещей, передай JSON-массив таких объектов: пользователь ответит на них по очереди. ' +
     'Поле options необязательно, если указано — от 2 до 4 коротких вариантов. ' +
     'Не спрашивай без необходимости: если можно разумно выбрать самому, сделай это и скажи, что выбрал.';
 
@@ -765,26 +766,89 @@
   }
 
   // Уточняющий вопрос от модели: варианты кнопками и поле для своего ответа
-  function askCard(code) {
+  // Уточняющие вопросы: несколько вопросов листаются по очереди, после последнего ответы уходят одним сообщением
+  const askCodes = new Map(); // ключ -> текст блока
+  const askState = new Map(); // ключ -> { i: текущий вопрос, answers: [] }
+  const askDone = new Map(); // ключ -> ответы, которые уже отправлены
+  const askKey = (code) => {
+    let h = 5381;
+    for (let i = 0; i < code.length; i++) h = ((h << 5) + h + code.charCodeAt(i)) | 0;
+    return 'a' + (h >>> 0).toString(36);
+  };
+  function askQuestions(code) {
     let data;
-    try {
-      data = JSON.parse(code);
-    } catch {
-      data = null;
+    try { data = JSON.parse(code); } catch { return []; }
+    return (Array.isArray(data) ? data : [data])
+      .filter((q) => q && typeof q.question === 'string' && q.question.trim())
+      .map((q) => ({
+        question: q.question.trim(),
+        options: Array.isArray(q.options) ? q.options.filter((o) => typeof o === 'string' && o.trim()).slice(0, 4) : [],
+      }));
+  }
+
+  function askCard(code) {
+    const qs = askQuestions(code);
+    if (!qs.length) return `<div class="code"><pre><code>${esc(code)}</code></pre></div>`;
+    const key = askKey(code);
+    askCodes.set(key, code);
+
+    const done = askDone.get(key);
+    if (done) {
+      return `<div class="askcard" data-ask-key="${key}">
+        ${qs.map((q, n) => `<div class="ask-sum-row"><div class="hint">${esc(q.question)}</div><div class="ask-chosen">${esc(done[n] || '')}</div></div>`).join('')}
+      </div>`;
     }
-    if (!data || !data.question) {
-      return `<div class="code"><pre><code>${esc(code)}</code></pre></div>`;
-    }
-    const opts = Array.isArray(data.options) ? data.options.filter((o) => typeof o === 'string' && o.trim()).slice(0, 4) : [];
-    const buttons = opts.map((o) => `<button type="button" class="ghost" data-ask="${esc(o)}">${esc(o)}</button>`).join('');
-    return `<div class="askcard">
-      <div class="ask-q">${esc(data.question)}</div>
+
+    const st = askState.get(key) || { i: 0, answers: [] };
+    const i = Math.min(st.i, qs.length - 1);
+    const q = qs[i];
+    const chosen = st.answers[i];
+    const counter = qs.length > 1 ? `<div class="hint">Вопрос ${i + 1} из ${qs.length}</div>` : '';
+    const buttons = q.options.map((o) => `<button type="button" class="ghost${o === chosen ? ' picked' : ''}" data-ask="${esc(o)}">${esc(o)}</button>`).join('');
+    const nextLabel = i < qs.length - 1 ? 'Далее' : 'Отправить';
+    const freeValue = chosen && !q.options.includes(chosen) ? chosen : '';
+    return `<div class="askcard" data-ask-key="${key}">
+      ${counter}
+      <div class="ask-q">${esc(q.question)}</div>
       ${buttons ? `<div class="ask-opts">${buttons}</div>` : ''}
       <div class="ask-free">
-        <input type="text" placeholder="Свой ответ" data-ask-input>
-        <button type="button" data-ask-send>Ответить</button>
+        <input type="text" placeholder="Свой ответ" data-ask-input value="${esc(freeValue)}">
+        <button type="button" data-ask-send>${nextLabel}</button>
       </div>
+      ${i > 0 ? '<div class="ask-nav"><button type="button" class="ghost small" data-ask-back>← Назад</button></div>' : ''}
     </div>`;
+  }
+
+  // Ответ из текстового поля; если поле пустое — берём уже выбранный ранее ответ на этот вопрос
+  function submitAskText(card) {
+    const key = card.dataset.askKey;
+    const st = askState.get(key);
+    const inp = card.querySelector('[data-ask-input]');
+    const value = (inp && inp.value.trim()) || (st && st.answers[st.i]) || '';
+    if (!value) { toast('Выберите вариант или введите ответ'); return; }
+    askAnswer(key, value);
+  }
+
+  // Ответ на текущий вопрос: переходим к следующему или отправляем все ответы
+  function askAnswer(key, value) {
+    if (busy) { toast('Дождитесь окончания ответа'); return; }
+    const qs = askQuestions(askCodes.get(key) || '');
+    if (!qs.length) return;
+    const st = askState.get(key) || { i: 0, answers: [] };
+    st.answers[st.i] = value;
+    if (st.i < qs.length - 1) {
+      st.i++;
+      askState.set(key, st);
+      renderMessages(false);
+      return;
+    }
+    askState.set(key, st);
+    askDone.set(key, st.answers.slice());
+    if (qs.length === 1) {
+      answerQuestion(value);
+    } else {
+      answerQuestion(qs.map((q, n) => `${n + 1}. ${q.question} — ${st.answers[n]}`).join('\n'));
+    }
   }
 
   // Файл, который отправила модель: карточка со ссылкой на скачивание
@@ -2335,11 +2399,16 @@
     // Файлы от модели: «Открыть» показывает содержимое в приложении, «Скачать» на Android сохраняет нативно
     $('#messages').addEventListener('click', (e) => {
       const ask = e.target.closest('[data-ask]');
-      if (ask) { answerQuestion(ask.getAttribute('data-ask')); return; }
+      if (ask) { askAnswer(ask.closest('.askcard').dataset.askKey, ask.getAttribute('data-ask')); return; }
+      const askBack = e.target.closest('[data-ask-back]');
+      if (askBack) {
+        const st = askState.get(askBack.closest('.askcard').dataset.askKey);
+        if (st) { st.i = Math.max(0, st.i - 1); renderMessages(false); }
+        return;
+      }
       const askSend = e.target.closest('[data-ask-send]');
       if (askSend) {
-        const inp = askSend.parentElement.querySelector('[data-ask-input]');
-        if (inp && inp.value.trim()) answerQuestion(inp.value.trim());
+        submitAskText(askSend.closest('.askcard'));
         return;
       }
       const open = e.target.closest('[data-open]');
@@ -2357,8 +2426,7 @@
     $('#messages').addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' || e.shiftKey || !e.target.matches('[data-ask-input]')) return;
       e.preventDefault();
-      const text = e.target.value.trim();
-      if (text) answerQuestion(text);
+      submitAskText(e.target.closest('.askcard'));
     });
     $('#fileSave').onclick = () => { if (openedFile) saveFileLink(openedFile.name, openedFile.href); };
     $('#fileCopy').onclick = async () => {

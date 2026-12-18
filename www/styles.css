@@ -498,3 +498,7 @@ select {
 .lib-thumb { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; background: #fff; flex: none; }
 #fileRunWrap .run-out { border-radius: 8px; margin-top: 8px; }
 .gh-actions { display: flex; gap: 8px; padding: 8px; }
+.ask-opts button.picked { outline: 2px solid currentColor; font-weight: 600; }
+.ask-sum-row { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.ask-chosen { font-weight: 600; }
+.ask-nav { margin-top: 8px; }
