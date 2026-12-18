@@ -2499,8 +2499,19 @@
         if (s.gh) setGhToken(s.gh);
         sessionPass = pass;
         persistSettings({ sync: false });
+        // поля в настройках могли быть открыты раньше: обновляем их, иначе «Сохранить» вернёт пустые значения
+        const form = $('#settingsForm');
+        form.apiKey.value = settings.apiKey;
+        form.gigaClientId.value = settings.gigaClientId;
+        form.gigaSecret.value = settings.gigaSecret;
+        form.ghToken.placeholder = ghToken() ? 'сохранён на этом устройстве (введите, чтобы заменить)' : 'не задан';
         renderHeader();
-        toast('Ключи загружены на это устройство');
+        const got = [
+          settings.apiKey && 'Ranvik',
+          settings.gigaClientId && settings.gigaSecret && 'GigaChat',
+          ghToken() && 'GitHub',
+        ].filter(Boolean);
+        toast(got.length ? `Ключи загружены: ${got.join(', ')}` : 'В наборе нет ключей');
       } catch {
         toast('Неверная фраза или повреждённые данные');
       }
