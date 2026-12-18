@@ -24,6 +24,7 @@
     allowQuestions: true,
     hideSensitive: true,
     hideList: '',
+    ghRepos: '',
     modelLists: {
       ranvik: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-flash'],
       gigachat: ['GigaChat-2', 'GigaChat-2-Pro', 'GigaChat-2-Max', 'GigaChat-3-Ultra'],
@@ -746,6 +747,7 @@
   function codeBlock(lang, code) {
     if (/^file:/i.test(lang)) return fileCard(lang.slice(5), code);
     if (/^ask$/i.test(lang)) return askCard(code);
+    if (/^gh$/i.test(lang)) return ghCard(code);
     const isPy = /^(python|py)$/i.test(lang);
     const isWeb = /^(html?|css|js|javascript|svg)$/i.test(lang);
     const rec = isPy ? runOutputs.get(code) : null;
@@ -1083,6 +1085,7 @@
     if (settings.allowFiles) system += (system ? '\n\n' : '') + FILE_INSTRUCTION;
     if (settings.allowQuestions) system += (system ? '\n\n' : '') + ASK_INSTRUCTION;
     if (settings.hideSensitive) system += (system ? '\n\n' : '') + PII_INSTRUCTION;
+    if (ghEnabled()) system += (system ? '\n\n' : '') + ghInstruction();
     if (chat.summary) system += (system ? '\n\n' : '') + 'Краткое содержание предыдущей части разговора:\n' + chat.summary;
     if (settings.useMemory && memory.length) {
       system += (system ? '\n\n' : '') +
@@ -1270,6 +1273,205 @@
     }
   }
 
+  // ============ GitHub: токен только на этом устройстве, доступ только к выбранным репозиториям ============
+  const LS_GH = 'rc.gh';
+  const GH_API = 'https://api.github.com';
+  const GH_READ_OPS = new Set(['list_repos', 'list_branches', 'list_commits', 'list_dir', 'get_file', 'list_issues', 'get_issue', 'list_pulls']);
+  const GH_WRITE_OPS = new Set(['create_branch', 'put_file', 'create_pr']);
+  const GH_MAX_ROUNDS = 6;
+  const GH_MAX_CHARS = 20000;
+  const ghDone = new Map(); // текст карточки -> 'done' | 'cancel'
+  let ghRounds = 0;
+
+  const ghToken = () => { try { return localStorage.getItem(LS_GH) || ''; } catch { return ''; } };
+  function setGhToken(t) {
+    try {
+      if (t) localStorage.setItem(LS_GH, t);
+      else localStorage.removeItem(LS_GH);
+    } catch { toast('Не удалось сохранить токен GitHub'); }
+  }
+  function ghRepoList() {
+    return (settings.ghRepos || '').split('\n')
+      .map((x) => x.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/$/, ''))
+      .filter((x) => /^[\w.-]+\/[\w.-]+$/.test(x));
+  }
+  const ghEnabled = () => !!ghToken() && ghRepoList().length > 0;
+  const ghAllowed = (repo) => ghRepoList().some((r) => r.toLowerCase() === String(repo || '').toLowerCase());
+
+  function ghInstruction() {
+    return 'Ты можешь работать с репозиториями GitHub пользователя. Доступны только репозитории: ' + ghRepoList().join(', ') + '.\n' +
+      'Чтобы выполнить действие, напиши блок ```gh, в котором каждая строка — один JSON-объект, например:\n' +
+      '{"op":"list_dir","repo":"owner/name","path":""}\n' +
+      '{"op":"get_file","repo":"owner/name","path":"README.md"}\n' +
+      'Операции чтения: list_repos, list_branches(repo), list_commits(repo, branch, limit), list_dir(repo, path, ref), get_file(repo, path, ref), list_issues(repo, state), get_issue(repo, number), list_pulls(repo, state).\n' +
+      'Операции записи: create_branch(repo, branch, from), put_file(repo, path, branch, content, message), create_pr(repo, head, base, title, body). ' +
+      'Записи пользователь подтверждает кнопкой, поэтому после них жди результата.\n' +
+      'Результаты чтения придут следующим сообщением. Не выдумывай содержимое файлов и репозиториев: сначала прочитай.';
+  }
+
+  function parseGhLines(block) {
+    const ops = [];
+    for (const line of String(block || '').split('\n')) {
+      const t = line.trim();
+      if (!t) continue;
+      try {
+        const o = JSON.parse(t);
+        if (o && typeof o.op === 'string') ops.push(o);
+      } catch { ops.push({ op: '?', raw: t }); }
+    }
+    return ops;
+  }
+
+  function parseGhOps(text) {
+    const ops = [];
+    const re = /```gh\n([\s\S]*?)```/g;
+    let m;
+    while ((m = re.exec(text || ''))) ops.push(...parseGhLines(m[1]));
+    return ops;
+  }
+
+  async function ghFetch(path, opts = {}) {
+    const res = await fetch(GH_API + path, {
+      method: opts.method || 'GET',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: 'Bearer ' + ghToken(),
+        'X-GitHub-Api-Version': '2022-11-28',
+        ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`GitHub ${res.status}${data.message ? ': ' + data.message : ''}`);
+    return data;
+  }
+
+  const ghPath = (p) => String(p || '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
+  const ghCut = (t) => (t.length > GH_MAX_CHARS ? t.slice(0, GH_MAX_CHARS) + '\n[…обрезано]' : t);
+
+  function ghDecodeContent(b64) {
+    const bytes = Uint8Array.from(atob(String(b64 || '').replace(/\n/g, '')), (c) => c.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  }
+
+  async function runGhOp(o) {
+    const label = `${o.op}${o.repo ? ' ' + o.repo : ''}`;
+    try {
+      if (o.op === 'list_repos') return `${label}:\n${ghRepoList().join('\n')}`;
+      if (!GH_READ_OPS.has(o.op) && !GH_WRITE_OPS.has(o.op)) throw new Error('неизвестная операция');
+      if (!ghAllowed(o.repo)) throw new Error('репозиторий не разрешён в настройках');
+      const r = o.repo;
+      let out;
+      switch (o.op) {
+        case 'list_branches':
+          out = (await ghFetch(`/repos/${r}/branches?per_page=50`)).map((b) => b.name).join('\n');
+          break;
+        case 'list_commits': {
+          const q = new URLSearchParams({ per_page: String(o.limit || 10) });
+          if (o.branch) q.set('sha', o.branch);
+          out = (await ghFetch(`/repos/${r}/commits?${q}`)).map((c) => `${c.sha.slice(0, 7)} ${c.commit.message.split('\n')[0]}`).join('\n');
+          break;
+        }
+        case 'list_dir':
+        case 'get_file': {
+          const ref = o.ref ? `?ref=${encodeURIComponent(o.ref)}` : '';
+          const data = await ghFetch(`/repos/${r}/contents/${ghPath(o.path)}${ref}`);
+          out = Array.isArray(data)
+            ? data.map((x) => (x.type === 'dir' ? 'DIR ' : '') + x.path).join('\n')
+            : ghDecodeContent(data.content);
+          break;
+        }
+        case 'list_issues':
+          out = (await ghFetch(`/repos/${r}/issues?state=${o.state || 'open'}&per_page=20`)).map((i) => `#${i.number} ${i.title}`).join('\n');
+          break;
+        case 'get_issue': {
+          const i = await ghFetch(`/repos/${r}/issues/${Number(o.number)}`);
+          out = `#${i.number} ${i.title}\n${i.body || ''}`;
+          break;
+        }
+        case 'list_pulls':
+          out = (await ghFetch(`/repos/${r}/pulls?state=${o.state || 'open'}&per_page=20`)).map((p) => `#${p.number} ${p.title}`).join('\n');
+          break;
+        case 'create_branch': {
+          const base = await ghFetch(`/repos/${r}/git/ref/heads/${encodeURIComponent(o.from || 'main')}`);
+          await ghFetch(`/repos/${r}/git/refs`, { method: 'POST', body: { ref: `refs/heads/${o.branch}`, sha: base.object.sha } });
+          out = `Ветка ${o.branch} создана`;
+          break;
+        }
+        case 'put_file': {
+          let sha;
+          try {
+            sha = (await ghFetch(`/repos/${r}/contents/${ghPath(o.path)}?ref=${encodeURIComponent(o.branch)}`)).sha;
+          } catch { /* файла ещё нет */ }
+          const res = await ghFetch(`/repos/${r}/contents/${ghPath(o.path)}`, {
+            method: 'PUT',
+            body: { message: o.message || 'Изменение из Ranvik Chat', content: utf8ToB64(o.content || ''), branch: o.branch, ...(sha ? { sha } : {}) },
+          });
+          out = `Файл сохранён: ${res.content.path} (коммит ${res.commit.sha.slice(0, 7)})`;
+          break;
+        }
+        case 'create_pr': {
+          const pr = await ghFetch(`/repos/${r}/pulls`, { method: 'POST', body: { title: o.title, head: o.head, base: o.base || 'main', body: o.body || '' } });
+          out = `Pull request создан: ${pr.html_url}`;
+          break;
+        }
+      }
+      return `${label}:\n${ghCut(out || '(пусто)')}`;
+    } catch (e) {
+      return `${label}: ошибка: ${e.message || e}`;
+    }
+  }
+
+  // Карточка блока gh: записи ждут подтверждения, чтение показывается как код
+  function ghCard(code) {
+    const writes = parseGhLines(code).filter((o) => GH_WRITE_OPS.has(o.op));
+    const state = ghDone.get(code);
+    let actions = '';
+    if (state) actions = `<div class="hint pad">${state === 'done' ? 'Выполнено' : 'Отменено'}</div>`;
+    else if (writes.length) actions = '<div class="gh-actions"><button data-gh-run>Выполнить</button><button data-gh-cancel class="ghost">Отмена</button></div>';
+    return `<div class="code" data-lang="gh">
+      <div class="code-head"><span>GitHub</span></div>
+      <pre><code>${esc(code)}</code></pre>${actions}
+    </div>`;
+  }
+
+  async function ghContinue(chat, text) {
+    if (busy) return;
+    chat.messages.push({ id: uid(), role: 'user', content: text, attachments: [], ts: Date.now() });
+    const a = newAssistant(chat);
+    chat.messages.push(a);
+    chat.updatedAt = Date.now();
+    persistChats();
+    renderAll(true);
+    await generate(chat, a);
+  }
+
+  // Чтение выполняется сразу, результат уходит модели следующим сообщением
+  async function afterGhReply(chat, assistant) {
+    if (!ghEnabled() || assistant.error || assistant.stopped) return;
+    const reads = parseGhOps(assistant.content).filter((o) => GH_READ_OPS.has(o.op));
+    if (!reads.length) return;
+    if (ghRounds >= GH_MAX_ROUNDS) { toast('Достигнут лимит действий GitHub за один запрос'); return; }
+    ghRounds++;
+    const results = [];
+    for (const o of reads) results.push(await runGhOp(o));
+    await ghContinue(chat, 'Результаты GitHub:\n\n' + results.join('\n\n'));
+  }
+
+  // Подтверждённая карточка: выполняем её операции (чтение и запись) и отдаём результаты модели
+  async function runGhBlock(code) {
+    if (busy) { toast('Дождитесь окончания ответа'); return; }
+    const chat = activeChat();
+    if (!chat) return;
+    ghDone.set(code, 'done');
+    const results = [];
+    for (const o of parseGhLines(code)) {
+      if (GH_READ_OPS.has(o.op) || GH_WRITE_OPS.has(o.op) || o.op === 'list_repos') results.push(await runGhOp(o));
+    }
+    renderMessages(false);
+    await ghContinue(chat, 'Результаты GitHub:\n\n' + results.join('\n\n'));
+  }
+
   async function generate(chat, assistant) {
     setBusy(true);
     renderMessages(true);
@@ -1310,6 +1512,7 @@
       persistChats();
       setBusy(false);
       renderAll(true);
+      await afterGhReply(chat, assistant);
     }
   }
 
@@ -1325,6 +1528,7 @@
     const input = $('#input');
     const text = input.value.trim();
     if (!text && !pending.length) return;
+    ghRounds = 0;
 
     if (/^\/запомни\s+/i.test(text)) {
       addMemory(text.replace(/^\/запомни\s+/i, '').trim());
@@ -1574,6 +1778,9 @@
     f.allowQuestions.checked = !!settings.allowQuestions;
     f.hideSensitive.checked = !!settings.hideSensitive;
     f.hideList.value = settings.hideList || '';
+    f.ghRepos.value = settings.ghRepos || '';
+    f.ghToken.value = '';
+    f.ghToken.placeholder = ghToken() ? 'сохранён на этом устройстве (введите, чтобы заменить)' : 'не задан';
     f.dataset.provider = settings.provider;
     $('#tempVal').textContent = settings.temperature;
     $('#fetchStatus').textContent = '';
@@ -1599,6 +1806,7 @@
       allowQuestions: f.allowQuestions.checked,
       hideSensitive: f.hideSensitive.checked,
       hideList: f.hideList.value,
+      ghRepos: f.ghRepos.value,
     };
   }
 
@@ -1606,6 +1814,8 @@
     e.preventDefault();
     const v = readForm(e.currentTarget);
     Object.assign(settings, v);
+    const newToken = $('#settingsForm').ghToken.value.trim();
+    if (newToken) setGhToken(newToken);
     settings.model = v.model || (v.provider === 'gigachat' ? 'GigaChat' : DEFAULT_SETTINGS.model);
     persistSettings();
     const cur = activeChat(); // модель текущего чата тоже обновляем, иначе вверху остаётся старая
@@ -1913,6 +2123,11 @@
     $('#openLibrary').onclick = () => { renderLibrary(); $('#libDialog').showModal(); };
     $('#libClose').onclick = () => $('#libDialog').close();
     $('#libZip').onclick = () => zipLibrary();
+    $('#ghClear').onclick = () => {
+      setGhToken('');
+      $('#settingsForm').ghToken.placeholder = 'не задан';
+      toast('Токен GitHub удалён с этого устройства');
+    };
     $('#libDialog').addEventListener('click', (e) => {
       const tab = e.target.closest('[data-lib]');
       if (tab) { libTab = tab.dataset.lib; renderLibrary(); return; }
@@ -2241,6 +2456,17 @@
       if (pvEl) {
         const block = pvEl.closest('.code');
         openPreview(block.dataset.lang, block.querySelector('code').textContent);
+        return;
+      }
+      const ghRunEl = e.target.closest('[data-gh-run]');
+      if (ghRunEl) {
+        runGhBlock(ghRunEl.closest('.code').querySelector('code').textContent);
+        return;
+      }
+      const ghCancelEl = e.target.closest('[data-gh-cancel]');
+      if (ghCancelEl) {
+        ghDone.set(ghCancelEl.closest('.code').querySelector('code').textContent, 'cancel');
+        renderMessages(false);
         return;
       }
       const runEl = e.target.closest('[data-run]');
