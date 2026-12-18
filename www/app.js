@@ -2683,7 +2683,10 @@
       sf.dataset.provider = sf.provider.value;
       // Если текущая модель не из нового провайдера — берём первую его модель
       const list = providerModels(sf.provider.value);
-      if (list.length && !list.includes(sf.model.value)) sf.model.value = list[0];
+      // по умолчанию — модель из настроек по умолчанию (claude-haiku-5-5), если она есть у провайдера
+      if (list.length && !list.includes(sf.model.value)) {
+        sf.model.value = list.includes(DEFAULT_SETTINGS.model) ? DEFAULT_SETTINGS.model : list[0];
+      }
     });
     sf.temperature.addEventListener('input', (e) => { $('#tempVal').textContent = e.target.value; });
     $('#settingsCancel').onclick = () => $('#settingsDialog').close();
