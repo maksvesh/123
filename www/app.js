@@ -1690,15 +1690,21 @@
   function ghCard(code) {
     const writes = parseGhLines(code).filter((o) => GH_WRITE_OPS.has(o.op));
     const state = ghDone.get(code);
+    const out = ghOut.get(code);
+    // репозитории блока, к которым приложение ещё не получило доступ: спрашиваем, как Claude
+    const need = [...new Set(parseGhLines(code).map((o) => o.repo).filter(Boolean))].filter((r) => !ghAllowed(r));
     let actions = '';
     if (state === 'running') {
       const prog = ghProg.get(code) || 'начинаю';
       actions = `<div class="gh-running"><span class="gh-spin"></span><span>Выполняется: ${esc(prog)}</span></div>`;
+    } else if (state) {
+      actions = `<div class="hint pad">${state === 'done' ? '✓ Выполнено' : 'Отменено'}</div>`;
+    } else if (need.length) {
+      actions = `<div class="gh-actions"><span class="hint pad">Нужен доступ к репозиторию: ${esc(need.join(', '))}</span><button data-gh-allow>Разрешить</button><button data-gh-cancel class="ghost">Отмена</button></div>`;
+    } else if (writes.length) {
+      actions = '<div class="gh-actions"><button data-gh-run>Выполнить</button><button data-gh-cancel class="ghost">Отмена</button></div>';
     }
-    else if (state) actions = `<div class="hint pad">${state === 'done' ? '✓ Выполнено' : 'Отменено'}</div>`;
-    const out = ghOut.get(code);
     if (out) actions += `<div class="gh-result"><div class="hint pad">Итог:</div><pre>${esc(out)}</pre></div>`;
-    else if (writes.length) actions = '<div class="gh-actions"><button data-gh-run>Выполнить</button><button data-gh-cancel class="ghost">Отмена</button></div>';
     return `<div class="code" data-lang="gh">
       <div class="code-head"><span>GitHub</span></div>
       <pre><code>${esc(code)}</code></pre>${actions}
@@ -2755,6 +2761,18 @@
       if (pvEl) {
         const block = pvEl.closest('.code');
         openPreview(block.dataset.lang, block.querySelector('code').textContent);
+        return;
+      }
+      const ghAllowEl = e.target.closest('[data-gh-allow]');
+      if (ghAllowEl) {
+        const code = ghAllowEl.closest('.code').querySelector('code').textContent;
+        const repos = [...new Set(parseGhLines(code).map((o) => o.repo).filter(Boolean))].filter((r) => !ghAllowed(r));
+        (async () => {
+          for (const r of repos) {
+            if (!(await ghAutoAdd(r))) toast(`Токен не видит ${r}: добавьте репозиторий в доступ токена на GitHub`);
+          }
+          renderMessages(false);
+        })();
         return;
       }
       const ghRunEl = e.target.closest('[data-gh-run]');
