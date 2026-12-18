@@ -7,6 +7,7 @@
   DATA_FILE  путь к файлу базы (по умолчанию server/data/db.json)
   PORT       порт для локального запуска (по умолчанию 8787)
 """
+import base64
 import hashlib
 import hmac
 import io
@@ -14,9 +15,13 @@ import json
 import os
 import re
 import secrets
+import ssl
 import threading
 import time
 import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
 
 DATA_FILE = os.environ.get('DATA_FILE') or os.path.join(
@@ -47,6 +52,94 @@ class HttpError(Exception):
 # Все запросы обрабатываются под одной блокировкой. Это безопасно для одного процесса,
 # на бесплатном PythonAnywhere он один.
 _lock = threading.Lock()
+
+# ---------- модель: ключи провайдеров лежат только на сервере (файл .env рядом с app.py, вне git) ----------
+HERE = os.path.dirname(os.path.abspath(__file__))
+ENV_FILE = os.path.join(HERE, '.env')
+GIGA_CA = os.path.join(HERE, 'certs', 'russian_trusted_root_ca.crt')
+RANVIK_URL = 'https://api.ranvik.ru/v1/chat/completions'
+GIGA_OAUTH_URL = 'https://ngw.devices.sberbank.ru:9443/api/v2/oauth'
+GIGA_CHAT_URL = 'https://gigachat.devices.sberbank.ru/api/v1/chat/completions'
+MODEL_TIMEOUT = 180
+_giga = {'token': '', 'exp': 0.0}
+_giga_lock = threading.Lock()
+
+
+def _load_env():
+    try:
+        with open(ENV_FILE, encoding='utf-8') as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith('#') or '=' not in line:
+                    continue
+                k, v = line.split('=', 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    except OSError:
+        pass
+
+
+_load_env()
+
+
+def _giga_ctx():
+    ctx = ssl.create_default_context()
+    if os.path.exists(GIGA_CA):
+        ctx.load_verify_locations(GIGA_CA)  # корневой сертификат Минцифры: без него Сбер не принимает TLS
+    return ctx
+
+
+def _post(url, data, headers, ctx=None):
+    req = urllib.request.Request(url, data=data, headers=headers, method='POST')
+    try:
+        with urllib.request.urlopen(req, timeout=MODEL_TIMEOUT, context=ctx) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def _giga_access():
+    with _giga_lock:
+        if _giga['token'] and time.time() < _giga['exp'] - 60:
+            return _giga['token']
+        cid = os.environ.get('GIGA_CLIENT_ID', '')
+        sec = os.environ.get('GIGA_SECRET', '')
+        if not cid or not sec:
+            raise HttpError(503, 'на сервере не заданы ключи GigaChat')
+        basic = base64.b64encode(f'{cid}:{sec}'.encode()).decode()
+        body = urllib.parse.urlencode({'scope': os.environ.get('GIGA_SCOPE', 'GIGACHAT_API_PERS')}).encode()
+        status, raw = _post(GIGA_OAUTH_URL, body, {
+            'Authorization': 'Basic ' + basic, 'RqUID': str(uuid.uuid4()),
+            'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json',
+        }, _giga_ctx())
+        if status != 200:
+            raise HttpError(502, 'GigaChat не выдал токен (код %s)' % status)
+        j = json.loads(raw.decode('utf-8'))
+        _giga['token'] = j['access_token']
+        _giga['exp'] = float(j.get('expires_at', 0)) / 1000 or time.time() + 1500
+        return _giga['token']
+
+
+def _model_call(provider, payload):
+    payload = dict(payload)
+    payload['stream'] = False
+    headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
+    if provider == 'gigachat':
+        headers['Authorization'] = 'Bearer ' + _giga_access()
+        status, raw = _post(GIGA_CHAT_URL, json.dumps(payload).encode(), headers, _giga_ctx())
+    else:
+        key = os.environ.get('RANVIK_API_KEY', '')
+        if not key:
+            raise HttpError(503, 'на сервере не задан ключ Ranvik')
+        headers['Authorization'] = 'Bearer ' + key
+        status, raw = _post(RANVIK_URL, json.dumps(payload).encode(), headers)
+    try:
+        obj = json.loads(raw.decode('utf-8') or '{}')
+    except ValueError:
+        obj = {}
+    if status != 200:
+        msg = (obj.get('error') or {}).get('message') if isinstance(obj.get('error'), dict) else obj.get('error')
+        raise HttpError(502, 'модель вернула ошибку (код %s): %s' % (status, msg or ''))
+    return obj
 
 
 def _load():
@@ -207,6 +300,24 @@ def _dispatch(environ):
         return 200, {'ok': True}
 
     body = _read_json(environ) if method in ('POST', 'PUT') else {}
+
+    if path.startswith('/api/llm/'):
+        with _lock:
+            user = _user_from_request(environ)
+        if not user:
+            raise HttpError(401, 'Нужен вход в аккаунт')
+        if path == '/api/llm/status' and method == 'GET':
+            return 200, {
+                'ranvik': bool(os.environ.get('RANVIK_API_KEY')),
+                'gigachat': bool(os.environ.get('GIGA_CLIENT_ID') and os.environ.get('GIGA_SECRET')),
+            }
+        if path == '/api/llm/chat' and method == 'POST':
+            payload = body.get('payload')
+            if not isinstance(payload, dict):
+                raise HttpError(400, 'нет запроса к модели')
+            provider = 'gigachat' if body.get('provider') == 'gigachat' else 'ranvik'
+            return 200, _model_call(provider, payload)
+        raise HttpError(404, 'не найдено')
 
     with _lock:
         if path == '/api/register' and method == 'POST':

@@ -27,6 +27,7 @@
     ghRepos: '',
     defaultModels: {}, // модель, которую пользователь выбрал по умолчанию для каждого провайдера
     ghBranch: 'main', // ветка GitHub по умолчанию для записи файлов
+    useServerKeys: false, // запросы к модели идут через сервер, ключи берутся с сервера
     modelLists: {
       ranvik: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-flash'],
       gigachat: ['GigaChat-2', 'GigaChat-2-Pro', 'GigaChat-2-Max', 'GigaChat-3-Ultra'],
@@ -301,6 +302,7 @@
   const modelList = () => providerModels(settings.provider);
 
   function hasCredentials() {
+    if (settings.useServerKeys && auth) return true;
     return isGiga() ? !!(settings.gigaClientId && settings.gigaSecret) : !!settings.apiKey.trim();
   }
 
@@ -1303,15 +1305,24 @@
   }
 
   async function complete(body, signal, onDelta) {
-    const res = await fetch(apiBase(settings, body.model) + '/chat/completions', {
-      method: 'POST',
-      signal,
-      headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
-      body: JSON.stringify({ ...body, stream: settings.stream }),
-    });
+    // режим «ключи на сервере»: запрос уходит на наш сервер, он подставляет ключ провайдера
+    const viaServer = !!(settings.useServerKeys && auth);
+    const res = viaServer
+      ? await fetch(auth.server.replace(/\/+$/, '') + '/api/llm/chat', {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + auth.token },
+        body: JSON.stringify({ provider: settings.provider, payload: { ...body, stream: false } }),
+      })
+      : await fetch(apiBase(settings, body.model) + '/chat/completions', {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
+        body: JSON.stringify({ ...body, stream: settings.stream }),
+      });
     if (!res.ok) throw await httpError(res);
 
-    if (!settings.stream) {
+    if (viaServer || !settings.stream) {
       const j = await res.json();
       const text = j.choices?.[0]?.message?.content ?? '';
       onDelta(text);
@@ -2196,6 +2207,7 @@
     f.hideList.value = settings.hideList || '';
     f.ghRepos.value = settings.ghRepos || '';
     f.ghBranch.value = settings.ghBranch || 'main';
+    f.useServerKeys.checked = !!settings.useServerKeys;
     renderGhLog();
     f.ghToken.value = '';
     f.ghToken.placeholder = ghToken() ? 'сохранён на этом устройстве (введите, чтобы заменить)' : 'не задан';
@@ -2226,6 +2238,7 @@
       hideList: f.hideList.value,
       ghRepos: f.ghRepos.value,
       ghBranch: f.ghBranch.value.trim() || 'main',
+      useServerKeys: f.useServerKeys.checked,
     };
   }
 

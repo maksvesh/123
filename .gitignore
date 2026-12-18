@@ -21,3 +21,6 @@ server/data/
 *.keystore
 __pycache__/
 *.pyc
+
+# Ключи провайдеров на сервере (никогда не коммитить)
+server/.env
