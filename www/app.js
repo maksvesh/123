@@ -1616,7 +1616,8 @@
     const writes = parseGhLines(code).filter((o) => GH_WRITE_OPS.has(o.op));
     const state = ghDone.get(code);
     let actions = '';
-    if (state) actions = `<div class="hint pad">${state === 'done' ? 'Выполнено' : 'Отменено'}</div>`;
+    if (state === 'running') actions = '<div class="hint pad">⏳ Выполняется…</div>';
+    else if (state) actions = `<div class="hint pad">${state === 'done' ? '✓ Выполнено' : 'Отменено'}</div>`;
     else if (writes.length) actions = '<div class="gh-actions"><button data-gh-run>Выполнить</button><button data-gh-cancel class="ghost">Отмена</button></div>';
     return `<div class="code" data-lang="gh">
       <div class="code-head"><span>GitHub</span></div>
@@ -1652,11 +1653,14 @@
     if (busy) { toast('Дождитесь окончания ответа'); return; }
     const chat = activeChat();
     if (!chat) return;
-    ghDone.set(code, 'done');
+    // сразу показываем, что действие запущено, и прячем кнопки
+    ghDone.set(code, 'running');
+    renderMessages(false);
     const results = [];
     for (const o of parseGhLines(code)) {
       if (GH_READ_OPS.has(o.op) || GH_WRITE_OPS.has(o.op) || o.op === 'list_repos') results.push(await runGhOp(o));
     }
+    ghDone.set(code, 'done');
     renderMessages(false);
     await ghContinue(chat, 'Результаты GitHub:\n\n' + results.join('\n\n'));
   }
