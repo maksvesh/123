@@ -1368,7 +1368,7 @@
   const LS_GH = 'rc.gh';
   const GH_API = 'https://api.github.com';
   const GH_READ_OPS = new Set(['list_repos', 'list_branches', 'list_commits', 'list_dir', 'get_file', 'list_issues', 'get_issue', 'list_pulls']);
-  const GH_WRITE_OPS = new Set(['create_repo', 'create_branch', 'delete_branch', 'put_file', 'create_dir', 'delete_path', 'delete_file', 'move_file',
+  const GH_WRITE_OPS = new Set(['create_repo', 'delete_repo', 'create_branch', 'delete_branch', 'put_file', 'create_dir', 'delete_path', 'delete_file', 'move_file',
     'delete_folder', 'create_pr', 'merge_pr', 'close_pr', 'create_issue', 'comment_issue', 'close_issue']);
   const GH_MAX_ROUNDS = 6;
   const GH_MAX_CHARS = 20000;
@@ -1426,6 +1426,7 @@
       'Операции записи (файлы и issue): ' + writes + '. Для удаления файла или папки используй delete_path(repo, path, branch, message): сам определит, что это.\n' +
       (wantsPr ? 'Операции с ветками и pull request (пользователь их просит): ' + prWrites + '.\n' : '') +
       'Новый репозиторий создаётся операцией create_repo(name, description, private) — по умолчанию приватный. ' +
+      'Репозиторий удаляется операцией delete_repo(name или owner/name) — это необратимо, делай только по прямой просьбе пользователя. ' +
       'Можно работать с любым репозиторием, к которому у токена есть доступ: приложение добавит его в список само. ' +
       'Ты можешь создавать любые файлы (put_file, путь с папками — папки создаются сами) и удалять любые файлы и папки (delete_path) в разрешённых репозиториях. Пустую папку создай через create_dir(repo, path, branch, message) — она появится с файлом .gitkeep. ' +
       'ПО УМОЛЧАНИЮ работай с файлами прямо в основной ветке (branch = main), как коммитами в раздел Code. ' +
@@ -1506,6 +1507,19 @@
     const label = `${o.op}${o.repo ? ' ' + o.repo : ''}`;
     try {
       if (o.op === 'list_repos') return `${label}:\n${ghRepoList().join('\n')}`;
+      if (o.op === 'delete_repo') {
+        // необратимо: выполняется только после «Выполнить» на карточке
+        let full = String(o.repo || o.name || '').trim();
+        if (!full.includes('/')) full = `${(await ghFetch('/user')).login}/${full}`;
+        await ghFetch(`/repos/${full}`, { method: 'DELETE' });
+        const still = await ghFetch(`/repos/${full}`).then(() => true, () => false);
+        settings.ghRepos = ghRepoList().filter((x) => x.toLowerCase() !== full.toLowerCase()).join('\n');
+        persistSettings();
+        const ta = $('#settingsForm').ghRepos;
+        if (ta) ta.value = settings.ghRepos;
+        return still ? `${label}:\nGitHub ответил, но репозиторий ${full} всё ещё существует`
+          : `${label}:\nРепозиторий ${full} удалён, проверено: GitHub его больше не отдаёт`;
+      }
       if (o.op === 'create_repo') {
         // репозитория ещё нет в списке разрешённых, поэтому проверку доступа пропускаем
         const repo = await ghFetch('/user/repos', {
