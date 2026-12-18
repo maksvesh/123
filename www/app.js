@@ -1370,7 +1370,8 @@
     'delete_folder', 'create_pr', 'merge_pr', 'close_pr', 'create_issue', 'comment_issue', 'close_issue']);
   const GH_MAX_ROUNDS = 6;
   const GH_MAX_CHARS = 20000;
-  const ghDone = new Map(); // текст карточки -> 'done' | 'cancel'
+  const ghDone = new Map();
+  const ghOut = new Map(); // итоги выполненных операций, показываются под карточкой // текст карточки -> 'done' | 'cancel'
   let ghRounds = 0;
 
   const ghToken = () => { try { return localStorage.getItem(LS_GH) || ''; } catch { return ''; } };
@@ -1618,6 +1619,8 @@
     let actions = '';
     if (state === 'running') actions = '<div class="hint pad">⏳ Выполняется…</div>';
     else if (state) actions = `<div class="hint pad">${state === 'done' ? '✓ Выполнено' : 'Отменено'}</div>`;
+    const out = ghOut.get(code);
+    if (out) actions += `<div class="gh-result"><div class="hint pad">Итог:</div><pre>${esc(out)}</pre></div>`;
     else if (writes.length) actions = '<div class="gh-actions"><button data-gh-run>Выполнить</button><button data-gh-cancel class="ghost">Отмена</button></div>';
     return `<div class="code" data-lang="gh">
       <div class="code-head"><span>GitHub</span></div>
@@ -1661,6 +1664,7 @@
       if (GH_READ_OPS.has(o.op) || GH_WRITE_OPS.has(o.op) || o.op === 'list_repos') results.push(await runGhOp(o));
     }
     ghDone.set(code, 'done');
+    ghOut.set(code, results.join('\n\n'));
     renderMessages(false);
     await ghContinue(chat, 'Результаты GitHub:\n\n' + results.join('\n\n'));
   }
