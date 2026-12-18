@@ -25,6 +25,7 @@
     hideSensitive: true,
     hideList: '',
     ghRepos: '',
+    defaultModels: {}, // модель, которую пользователь выбрал по умолчанию для каждого провайдера
     modelLists: {
       ranvik: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-flash'],
       gigachat: ['GigaChat-2', 'GigaChat-2-Pro', 'GigaChat-2-Max', 'GigaChat-3-Ultra'],
@@ -363,6 +364,7 @@
   function setModel(v) {
     const value = (v || '').trim() || DEFAULT_SETTINGS.model;
     settings.model = value;
+    settings.defaultModels = { ...(settings.defaultModels || {}), [settings.provider]: value };
     persistSettings();
     const c = activeChat();
     if (c) {
@@ -2150,6 +2152,7 @@
     const newToken = $('#settingsForm').ghToken.value.trim();
     if (newToken) setGhToken(newToken);
     settings.model = v.model || (v.provider === 'gigachat' ? 'GigaChat' : DEFAULT_SETTINGS.model);
+    settings.defaultModels = { ...(settings.defaultModels || {}), [v.provider]: settings.model };
     persistSettings();
     if (sessionPass) {
       sealSecrets(sessionPass)
@@ -2685,7 +2688,9 @@
       const list = providerModels(sf.provider.value);
       // по умолчанию — модель из настроек по умолчанию (claude-haiku-5-5), если она есть у провайдера
       if (list.length && !list.includes(sf.model.value)) {
-        sf.model.value = list.includes(DEFAULT_SETTINGS.model) ? DEFAULT_SETTINGS.model : list[0];
+        const mine = (settings.defaultModels || {})[sf.provider.value];
+        if (mine && list.includes(mine)) sf.model.value = mine;
+        else sf.model.value = list.includes(DEFAULT_SETTINGS.model) ? DEFAULT_SETTINGS.model : list[0];
       }
     });
     sf.temperature.addEventListener('input', (e) => { $('#tempVal').textContent = e.target.value; });
