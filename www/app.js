@@ -390,6 +390,12 @@
     return c;
   }
 
+  // Пустой экран нового чата: сам чат создаётся при первом сообщении
+  function startNewChat() {
+    setActive(null);
+    renderAll(true);
+  }
+
   function deleteChat(id) {
     if (!confirm('Удалить этот чат вместе с историей?')) return;
     chats = chats.filter((c) => c.id !== id);
@@ -427,6 +433,8 @@
       list.innerHTML = '<div class="hint pad">Чатов пока нет</div>';
       return;
     }
+    // перерисовка не должна сбрасывать прокрутку списка чатов
+    const keepScroll = list.scrollTop;
     list.innerHTML = sorted.map((c) => `
       <div class="chat-item${c.id === activeId ? ' active' : ''}">
         <button class="chat-open" data-id="${esc(c.id)}">
@@ -435,6 +443,7 @@
         </button>
         <button class="chat-del" data-del="${esc(c.id)}" title="Удалить">×</button>
       </div>`).join('');
+    list.scrollTop = keepScroll;
   }
 
   function renderMessages(force) {
@@ -2099,7 +2108,7 @@
       settings = { ...settings, ...rest, modelLists: { ...settings.modelLists, ...(rest.modelLists || {}) } };
       persistSettings();
     }
-    if (!chats.some((c) => c.id === activeId)) setActive(chats[0]?.id || null);
+    if (activeId && !chats.some((c) => c.id === activeId)) setActive(null);
     pendingImport = null;
     $('#xferPreview').hidden = true;
     persistChats();
@@ -2199,7 +2208,8 @@
 
   // ============ обработчики ============
   function bindUi() {
-    $('#newChat').onclick = () => { newChat(); closeSidebar(); $('#input').focus(); };
+    $('#newChat').onclick = () => { startNewChat(); closeSidebar(); $('#input').focus(); };
+    $('#newChatTop').onclick = () => { startNewChat(); $('#input').focus(); };
     $('#menuBtn').onclick = () => $('#sidebar').classList.toggle('open');
     $('#openSettings').onclick = openSettings;
     $('#openMemory').onclick = () => { renderMemory(); $('#memoryDialog').showModal(); };
@@ -2691,7 +2701,7 @@
     }
     kvSet('chats', chats).catch(() => {});
     kvSet('memory', memory).catch(() => {});
-    if (!chats.some((c) => c.id === activeId)) setActive(chats[0]?.id || null);
+    if (activeId && !chats.some((c) => c.id === activeId)) setActive(null);
     renderAll(true);
     renderMemory();
   }
@@ -2909,8 +2919,8 @@
     for (const c of chats) {
       for (const m of c.messages) if (!m.id) m.id = uid();
     }
-    const saved = localStorage.getItem(LS_ACTIVE);
-    setActive(chats.some((c) => c.id === saved) ? saved : (chats[0]?.id || null));
+    // При входе всегда пустой экран нового чата; прошлый чат остаётся в списке
+    setActive(null);
     renderAll(true);
     renderMemory();
     auth = loadAuth();
