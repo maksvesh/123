@@ -1363,7 +1363,7 @@
   const LS_GH = 'rc.gh';
   const GH_API = 'https://api.github.com';
   const GH_READ_OPS = new Set(['list_repos', 'list_branches', 'list_commits', 'list_dir', 'get_file', 'list_issues', 'get_issue', 'list_pulls']);
-  const GH_WRITE_OPS = new Set(['create_branch', 'put_file', 'create_pr']);
+  const GH_WRITE_OPS = new Set(['create_branch', 'put_file', 'delete_file', 'create_pr']);
   const GH_MAX_ROUNDS = 6;
   const GH_MAX_CHARS = 20000;
   const ghDone = new Map(); // текст карточки -> 'done' | 'cancel'
@@ -1390,7 +1390,8 @@
       '{"op":"list_dir","repo":"owner/name","path":""}\n' +
       '{"op":"get_file","repo":"owner/name","path":"README.md"}\n' +
       'Операции чтения: list_repos, list_branches(repo), list_commits(repo, branch, limit), list_dir(repo, path, ref), get_file(repo, path, ref), list_issues(repo, state), get_issue(repo, number), list_pulls(repo, state).\n' +
-      'Операции записи: create_branch(repo, branch, from), put_file(repo, path, branch, content, message), create_pr(repo, head, base, title, body). ' +
+      'Операции записи: create_branch(repo, branch, from), put_file(repo, path, branch, content, message), delete_file(repo, path, branch, message), create_pr(repo, head, base, title, body). ' +
+      'Удалить файл из репозитория: delete_file. ' +
       'ПО УМОЛЧАНИЮ сохраняй файлы через put_file с branch = main (основная ветка), как коммит в раздел Code. ' +
       'НЕ используй create_branch и create_pr, если пользователь прямо не написал слова «ветка» или «pull request» / «PR». ' +
       'Если пользователь просит сохранить или изменить файл без уточнений, сразу делай put_file в main.\n' +
@@ -1497,6 +1498,15 @@
             body: { message: o.message || 'Изменение из Ranvik Chat', content: utf8ToB64(o.content || ''), branch: o.branch, ...(sha ? { sha } : {}) },
           });
           out = `Файл сохранён: ${res.content.path} (коммит ${res.commit.sha.slice(0, 7)})`;
+          break;
+        }
+        case 'delete_file': {
+          const file = await ghFetch(`/repos/${r}/contents/${ghPath(o.path)}?ref=${encodeURIComponent(o.branch)}`);
+          await ghFetch(`/repos/${r}/contents/${ghPath(o.path)}`, {
+            method: 'DELETE',
+            body: { message: o.message || 'Удаление из Ranvik Chat', sha: file.sha, branch: o.branch },
+          });
+          out = `Файл удалён: ${o.path} (ветка ${o.branch})`;
           break;
         }
         case 'create_pr': {
