@@ -1364,7 +1364,7 @@
   const GH_API = 'https://api.github.com';
   const GH_READ_OPS = new Set(['list_repos', 'list_branches', 'list_commits', 'list_dir', 'get_file', 'list_issues', 'get_issue', 'list_pulls']);
   const GH_WRITE_OPS = new Set(['create_branch', 'delete_branch', 'put_file', 'delete_file', 'move_file',
-    'create_pr', 'merge_pr', 'close_pr', 'create_issue', 'comment_issue', 'close_issue']);
+    'delete_folder', 'create_pr', 'merge_pr', 'close_pr', 'create_issue', 'comment_issue', 'close_issue']);
   const GH_MAX_ROUNDS = 6;
   const GH_MAX_CHARS = 20000;
   const ghDone = new Map(); // текст карточки -> 'done' | 'cancel'
@@ -1392,7 +1392,7 @@
       '{"op":"get_file","repo":"owner/name","path":"README.md"}\n' +
       'Операции чтения: list_repos, list_branches(repo), list_commits(repo, branch, limit), list_dir(repo, path, ref), get_file(repo, path, ref), list_issues(repo, state), get_issue(repo, number), list_pulls(repo, state).\n' +
       'Операции записи: create_branch(repo, branch, from), put_file(repo, path, branch, content, message), delete_file(repo, path, branch, message), create_pr(repo, head, base, title, body). ' +
-      'Управление: delete_branch(repo, branch); move_file(repo, from, to, branch, message) — переименовать/переместить текстовый файл; ' +
+      'Управление: delete_branch(repo, branch); delete_folder(repo, path, branch, message) — удалить папку со всем содержимым одним коммитом; move_file(repo, from, to, branch, message) — переименовать/переместить текстовый файл; ' +
       'merge_pr(repo, number, method: merge|squash|rebase); close_pr(repo, number); create_issue(repo, title, body); comment_issue(repo, number, body); close_issue(repo, number). ' +
       'ПО УМОЛЧАНИЮ сохраняй файлы через put_file с branch = main (основная ветка), как коммит в раздел Code. ' +
       'НЕ используй create_branch и create_pr, если пользователь прямо не написал слова «ветка» или «pull request» / «PR». ' +
@@ -1531,6 +1531,26 @@
             method: 'DELETE', body: { message: msg, sha: src.sha, branch: o.branch },
           });
           out = `Файл перемещён: ${o.from} → ${o.to} (ветка ${o.branch})`;
+          break;
+        }
+        case 'delete_folder': {
+          const prefix = String(o.path || '').replace(/^\/+|\/+$/g, '') + '/';
+          if (prefix === '/') throw new Error('укажите путь папки');
+          const ref = await ghFetch(`/repos/${r}/git/ref/heads/${ghPath(o.branch)}`);
+          const commit = await ghFetch(`/repos/${r}/git/commits/${ref.object.sha}`);
+          const tree = await ghFetch(`/repos/${r}/git/trees/${commit.tree.sha}?recursive=1`);
+          const files = tree.tree.filter((t) => t.type === 'blob' && t.path.startsWith(prefix));
+          if (!files.length) throw new Error('папка пуста или не найдена');
+          const newTree = await ghFetch(`/repos/${r}/git/trees`, {
+            method: 'POST',
+            body: { base_tree: commit.tree.sha, tree: files.map((f) => ({ path: f.path, mode: f.mode, type: 'blob', sha: null })) },
+          });
+          const newCommit = await ghFetch(`/repos/${r}/git/commits`, {
+            method: 'POST',
+            body: { message: o.message || `Удаление папки ${prefix}`, tree: newTree.sha, parents: [ref.object.sha] },
+          });
+          await ghFetch(`/repos/${r}/git/refs/heads/${ghPath(o.branch)}`, { method: 'PATCH', body: { sha: newCommit.sha } });
+          out = `Папка ${prefix} удалена: файлов ${files.length} (ветка ${o.branch})`;
           break;
         }
         case 'merge_pr':
