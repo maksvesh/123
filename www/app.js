@@ -1568,22 +1568,24 @@
           break;
         }
         case 'delete_folder': {
+          // каждый шаг подписан: при ошибке видно, какой именно запрос GitHub не принял
+          const step = (name, p) => p.catch((e) => { throw new Error(`шаг «${name}»: ${e.message}`); });
           const prefix = String(o.path || '').replace(/^\/+|\/+$/g, '') + '/';
           if (prefix === '/') throw new Error('укажите путь папки');
-          const ref = await ghFetch(`/repos/${r}/git/ref/heads/${ghPath(o.branch)}`);
-          const commit = await ghFetch(`/repos/${r}/git/commits/${ref.object.sha}`);
-          const tree = await ghFetch(`/repos/${r}/git/trees/${commit.tree.sha}?recursive=1`);
+          const ref = await step('получить ветку', ghFetch(`/repos/${r}/git/ref/heads/${ghPath(o.branch)}`));
+          const commit = await step('получить коммит', ghFetch(`/repos/${r}/git/commits/${ref.object.sha}`));
+          const tree = await step('получить дерево файлов', ghFetch(`/repos/${r}/git/trees/${commit.tree.sha}?recursive=1`));
           const files = tree.tree.filter((t) => t.type === 'blob' && t.path.startsWith(prefix));
           if (!files.length) throw new Error('папка пуста или не найдена');
-          const newTree = await ghFetch(`/repos/${r}/git/trees`, {
+          const newTree = await step('создать дерево без файлов', ghFetch(`/repos/${r}/git/trees`, {
             method: 'POST',
             body: { base_tree: commit.tree.sha, tree: files.map((f) => ({ path: f.path, mode: f.mode, type: 'blob', sha: null })) },
-          });
-          const newCommit = await ghFetch(`/repos/${r}/git/commits`, {
+          }));
+          const newCommit = await step('создать коммит', ghFetch(`/repos/${r}/git/commits`, {
             method: 'POST',
             body: { message: o.message || `Удаление папки ${prefix}`, tree: newTree.sha, parents: [ref.object.sha] },
-          });
-          await ghFetch(`/repos/${r}/git/refs/heads/${ghPath(o.branch)}`, { method: 'PATCH', body: { sha: newCommit.sha } });
+          }));
+          await step('обновить ветку', ghFetch(`/repos/${r}/git/refs/heads/${ghPath(o.branch)}`, { method: 'PATCH', body: { sha: newCommit.sha } }));
           const dirGone = await ghGone(r, prefix, o.branch);
           out = dirGone ? `Папка ${prefix} удалена: файлов ${files.length} (ветка ${o.branch}), проверено`
             : `Удаление папки не подтвердилось: ${prefix} всё ещё есть в ветке ${o.branch}`;
