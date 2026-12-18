@@ -13,6 +13,7 @@
     <aside id="sidebar" class="sidebar">
       <div class="sb-top">
         <button id="newChat" class="primary">+ Новый чат</button>
+        <input id="chatSearch" type="search" placeholder="Поиск по чатам…">
       </div>
       <div id="chatList" class="chat-list"></div>
       <div class="sb-bottom">
@@ -116,10 +117,17 @@
       <label>GitHub: токен (fine-grained), хранится только на этом устройстве
         <input name="ghToken" type="password" autocomplete="off" placeholder="не задан">
       </label>
+      <label>Ветка GitHub по умолчанию (куда модель сохраняет файлы)
+        <input name="ghBranch" placeholder="main">
+      </label>
       <label>Репозитории GitHub, к которым у модели есть доступ (по одному owner/repo)
         <textarea name="ghRepos" rows="3" placeholder="maksvesh/123"></textarea>
       </label>
       <div class="row"><button type="button" id="ghLoad" class="ghost small">Загрузить репозитории из токена</button><button type="button" id="ghClear" class="ghost small">Удалить токен GitHub</button></div>
+      <details class="gh-log">
+        <summary>Журнал операций GitHub (на этом устройстве)</summary>
+        <div id="ghLogList"></div>
+      </details>
       <details class="sec-sync">
         <summary>Ключи на других устройствах (шифрование)</summary>
         <label>Фраза, не короче 8 символов (нигде не сохраняется, без неё ключи не открыть)

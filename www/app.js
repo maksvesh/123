@@ -26,6 +26,7 @@
     hideList: '',
     ghRepos: '',
     defaultModels: {}, // модель, которую пользователь выбрал по умолчанию для каждого провайдера
+    ghBranch: 'main', // ветка GitHub по умолчанию для записи файлов
     modelLists: {
       ranvik: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-flash'],
       gigachat: ['GigaChat-2', 'GigaChat-2-Pro', 'GigaChat-2-Max', 'GigaChat-3-Ultra'],
@@ -432,19 +433,48 @@
 
   function renderSidebar() {
     const list = $('#chatList');
-    const sorted = [...chats].sort((a, b) => b.updatedAt - a.updatedAt);
+    const q = (($('#chatSearch') && $('#chatSearch').value) || '').trim().toLowerCase();
+    // поиск: по названию и по тексту сообщений; закреплённые — выше остальных
+    let sorted = [...chats].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updatedAt - a.updatedAt);
+    const snip = new Map();
+    if (q) {
+      sorted = sorted.filter((c) => {
+        if ((c.title || '').toLowerCase().includes(q)) return true;
+        const m = (c.messages || []).find((x) => (x.content || '').toLowerCase().includes(q));
+        if (m) {
+          const t = m.content, i = t.toLowerCase().indexOf(q);
+          snip.set(c.id, (i > 30 ? '…' : '') + t.slice(Math.max(0, i - 30), i + q.length + 40));
+        }
+        return !!m;
+      });
+    }
     if (!sorted.length) {
-      list.innerHTML = '<div class="hint pad">Чатов пока нет</div>';
+      list.innerHTML = `<div class="hint pad">${q ? 'Ничего не найдено' : 'Чатов пока нет'}</div>`;
       return;
     }
     list.innerHTML = sorted.map((c) => `
       <div class="chat-item${c.id === activeId ? ' active' : ''}">
         <button class="chat-open" data-id="${esc(c.id)}">
-          <span class="t">${esc(c.title)}</span>
-          <span class="d">${fmtDate(c.updatedAt)}</span>
+          <span class="t">${c.pinned ? '📌 ' : ''}${esc(c.title)}</span>
+          <span class="d">${snip.has(c.id) ? esc(snip.get(c.id)) : fmtDate(c.updatedAt)}</span>
         </button>
+        <button class="chat-pin" data-pin="${esc(c.id)}" title="${c.pinned ? 'Открепить' : 'Закрепить'}">${c.pinned ? '★' : '☆'}</button>
+        <button class="chat-exp" data-exp="${esc(c.id)}" title="Экспорт чата в файл">⤓</button>
         <button class="chat-del" data-del="${esc(c.id)}" title="Удалить">×</button>
       </div>`).join('');
+  }
+
+  // Экспорт одного чата в JSON-файл
+  function exportChat(c) {
+    const blob = new Blob([JSON.stringify({ chat: c }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(c.title || 'chat').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 60)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   function renderMessages(force) {
@@ -1531,7 +1561,7 @@
   }
 
   async function runGhOp(o) {
-    if (['put_file', 'delete_path', 'delete_file', 'move_file', 'delete_folder'].includes(o.op) && !o.branch) o.branch = 'main';
+    if (['put_file', 'delete_path', 'delete_file', 'move_file', 'delete_folder'].includes(o.op) && !o.branch) o.branch = settings.ghBranch || 'main';
     const label = `${o.op}${o.repo ? ' ' + o.repo : ''}`;
     try {
       if (o.op === 'list_repos') return `${label}:\n${ghRepoList().join('\n')}`;
@@ -1728,6 +1758,28 @@
     }
   }
 
+  // Что произойдёт при «Выполнить»: короткий список без обращения к GitHub
+  function ghPreview(o) {
+    const br = o.branch || settings.ghBranch || 'main';
+    switch (o.op) {
+      case 'put_file': return `записать файл ${o.path} (ветка ${br})`;
+      case 'delete_path': case 'delete_file': case 'delete_folder': return `УДАЛИТЬ ${o.path} (ветка ${br})`;
+      case 'move_file': return `переместить ${o.from} → ${o.to} (ветка ${br})`;
+      case 'create_dir': return `создать папку ${o.path}`;
+      case 'create_repo': return `создать репозиторий ${o.name}${o.private === false ? ' (публичный)' : ' (приватный)'}`;
+      case 'delete_repo': return `УДАЛИТЬ репозиторий ${o.repo || o.name}`;
+      case 'create_branch': return `создать ветку ${o.branch}`;
+      case 'delete_branch': return `УДАЛИТЬ ветку ${o.branch}`;
+      case 'create_pr': return `открыть PR ${o.head} → ${o.base || 'main'}: ${o.title || ''}`;
+      case 'merge_pr': return `слить PR #${o.number}`;
+      case 'close_pr': return `закрыть PR #${o.number}`;
+      case 'create_issue': return `создать issue: ${o.title || ''}`;
+      case 'comment_issue': return `комментарий к issue #${o.number}`;
+      case 'close_issue': return `закрыть issue #${o.number}`;
+      default: return o.op;
+    }
+  }
+
   // Карточка блока gh: записи ждут подтверждения, чтение показывается как код
   function ghCard(code) {
     const writes = parseGhLines(code).filter((o) => GH_WRITE_OPS.has(o.op));
@@ -1744,7 +1796,9 @@
     } else if (need.length) {
       actions = `<div class="gh-actions"><span class="hint pad">Нужен доступ к репозиторию: ${esc(need.join(', '))}</span><button data-gh-allow>Разрешить</button><button data-gh-cancel class="ghost">Отмена</button></div>`;
     } else if (writes.length) {
-      actions = '<div class="gh-actions"><button data-gh-run>Выполнить</button><button data-gh-cancel class="ghost">Отмена</button></div>';
+      const lines = writes.map((o) => `• ${esc(ghPreview(o))}`).join('<br>');
+      actions = `<div class="gh-preview"><div class="hint pad">Будет сделано:</div><div class="gh-preview-list">${lines}</div></div>` +
+        '<div class="gh-actions"><button data-gh-run>Выполнить</button><button data-gh-cancel class="ghost">Отмена</button></div>';
     }
     const known = new Set([...GH_READ_OPS, ...GH_WRITE_OPS, 'list_repos']);
     const bad = parseGhLines(code).filter((o) => o.op === '?' || !known.has(o.op));
@@ -1780,6 +1834,25 @@
   }
 
   // Подтверждённая карточка: выполняем её операции (чтение и запись) и отдаём результаты модели
+  // Журнал операций GitHub на этом устройстве (последние 100)
+  const LS_GHLOG = 'rc.ghlog';
+  function ghLogAdd(text) {
+    try {
+      const log = JSON.parse(localStorage.getItem(LS_GHLOG) || '[]');
+      log.unshift({ ts: Date.now(), text: String(text).slice(0, 1500) });
+      localStorage.setItem(LS_GHLOG, JSON.stringify(log.slice(0, 100)));
+    } catch { /* журнал необязателен */ }
+  }
+  function renderGhLog() {
+    const el = $('#ghLogList');
+    if (!el) return;
+    let log = [];
+    try { log = JSON.parse(localStorage.getItem(LS_GHLOG) || '[]'); } catch { /* пусто */ }
+    el.innerHTML = log.length
+      ? log.map((e) => `<div class="gh-log-row"><span class="hint">${fmtDate(e.ts)}</span><pre>${esc(e.text)}</pre></div>`).join('')
+      : '<span class="hint">Операций пока не было</span>';
+  }
+
   async function runGhBlock(code) {
     if (busy) { toast('Дождитесь окончания ответа'); return; }
     const chat = activeChat();
@@ -1799,6 +1872,7 @@
     }
     ghDone.set(code, 'done');
     ghOut.set(code, results.join('\n\n'));
+    ghLogAdd(results.join('\n'));
     renderMessages(false);
     await ghContinue(chat, 'Результаты GitHub:\n\n' + results.join('\n\n'));
   }
@@ -2114,6 +2188,8 @@
     f.hideSensitive.checked = !!settings.hideSensitive;
     f.hideList.value = settings.hideList || '';
     f.ghRepos.value = settings.ghRepos || '';
+    f.ghBranch.value = settings.ghBranch || 'main';
+    renderGhLog();
     f.ghToken.value = '';
     f.ghToken.placeholder = ghToken() ? 'сохранён на этом устройстве (введите, чтобы заменить)' : 'не задан';
     f.dataset.provider = settings.provider;
@@ -2142,6 +2218,7 @@
       hideSensitive: f.hideSensitive.checked,
       hideList: f.hideList.value,
       ghRepos: f.ghRepos.value,
+      ghBranch: f.ghBranch.value.trim() || 'main',
     };
   }
 
@@ -2457,6 +2534,8 @@
 
   // ============ обработчики ============
   function bindUi() {
+    $('#chatSearch').oninput = () => renderSidebar();
+    $('#chatSearch').oninput = () => renderSidebar();
     $('#newChat').onclick = () => { startNewChat(); closeSidebar(); $('#input').focus(); };
     $('#newChatTop').onclick = () => { startNewChat(); $('#input').focus(); };
     $('#menuBtn').onclick = () => $('#sidebar').classList.toggle('open');
@@ -2553,6 +2632,18 @@
     $('#chatList').onclick = (e) => {
       const del = e.target.closest('[data-del]');
       if (del) { deleteChat(del.dataset.del); return; }
+      const pinEl = e.target.closest('[data-pin]');
+      if (pinEl) {
+        const c = chats.find((x) => x.id === pinEl.dataset.pin);
+        if (c) { c.pinned = !c.pinned; persistChats(); renderSidebar(); }
+        return;
+      }
+      const expEl = e.target.closest('[data-exp]');
+      if (expEl) {
+        const c = chats.find((x) => x.id === expEl.dataset.exp);
+        if (c) exportChat(c);
+        return;
+      }
       const open = e.target.closest('[data-id]');
       if (open) {
         setActive(open.dataset.id);
