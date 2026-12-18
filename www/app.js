@@ -1397,7 +1397,7 @@
       'ПО УМОЛЧАНИЮ сохраняй файлы через put_file с branch = main (основная ветка), как коммит в раздел Code. ' +
       'НЕ используй create_branch и create_pr, если пользователь прямо не написал слова «ветка» или «pull request» / «PR». ' +
       'Если пользователь просит сохранить или изменить файл без уточнений, сразу делай put_file в main.\n' +
-      'Записи пользователь подтверждает кнопкой, поэтому после них жди результата.\n' +
+      'Записи пользователь подтверждает кнопкой, поэтому после них жди результата. Пиши «жду подтверждения», а не «удалено/сохранено»: успех пиши только по полученному результату, и если результат — ошибка или «не подтвердилось», скажи об этом.\n' +
       'Результаты чтения придут следующим сообщением. Не выдумывай содержимое файлов и репозиториев: сначала прочитай.';
   }
 
@@ -1439,6 +1439,15 @@
   }
 
   const ghPath = (p) => String(p || '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
+  // Проверка после удаления: путь действительно отсутствует в ветке
+  async function ghGone(repo, path, branch) {
+    try {
+      await ghFetch(`/repos/${repo}/contents/${ghPath(path)}?ref=${encodeURIComponent(branch)}`);
+      return false;
+    } catch (e) {
+      return /GitHub 404/.test(e.message || '');
+    }
+  }
   const ghCut = (t) => (t.length > GH_MAX_CHARS ? t.slice(0, GH_MAX_CHARS) + '\n[…обрезано]' : t);
 
   function ghDecodeContent(b64) {
@@ -1447,6 +1456,7 @@
   }
 
   async function runGhOp(o) {
+    if (['put_file', 'delete_file', 'move_file', 'delete_folder'].includes(o.op) && !o.branch) o.branch = 'main';
     const label = `${o.op}${o.repo ? ' ' + o.repo : ''}`;
     try {
       if (o.op === 'list_repos') return `${label}:\n${ghRepoList().join('\n')}`;
@@ -1508,7 +1518,9 @@
             method: 'DELETE',
             body: { message: o.message || 'Удаление из Ranvik Chat', sha: file.sha, branch: o.branch },
           });
-          out = `Файл удалён: ${o.path} (ветка ${o.branch})`;
+          const gone = await ghGone(r, o.path, o.branch);
+          out = gone ? `Файл удалён: ${o.path} (ветка ${o.branch}), проверено: в ветке его нет`
+            : `Удаление не подтвердилось: файл ${o.path} всё ещё есть в ветке ${o.branch}`;
           break;
         }
         case 'delete_branch':
@@ -1530,7 +1542,9 @@
           await ghFetch(`/repos/${r}/contents/${ghPath(o.from)}`, {
             method: 'DELETE', body: { message: msg, sha: src.sha, branch: o.branch },
           });
-          out = `Файл перемещён: ${o.from} → ${o.to} (ветка ${o.branch})`;
+          const srcGone = await ghGone(r, o.from, o.branch);
+          out = srcGone ? `Файл перемещён: ${o.from} → ${o.to} (ветка ${o.branch}), проверено`
+            : `Перемещение не подтвердилось: ${o.from} всё ещё есть в ветке ${o.branch}`;
           break;
         }
         case 'delete_folder': {
@@ -1550,7 +1564,9 @@
             body: { message: o.message || `Удаление папки ${prefix}`, tree: newTree.sha, parents: [ref.object.sha] },
           });
           await ghFetch(`/repos/${r}/git/refs/heads/${ghPath(o.branch)}`, { method: 'PATCH', body: { sha: newCommit.sha } });
-          out = `Папка ${prefix} удалена: файлов ${files.length} (ветка ${o.branch})`;
+          const dirGone = await ghGone(r, prefix, o.branch);
+          out = dirGone ? `Папка ${prefix} удалена: файлов ${files.length} (ветка ${o.branch}), проверено`
+            : `Удаление папки не подтвердилось: ${prefix} всё ещё есть в ветке ${o.branch}`;
           break;
         }
         case 'merge_pr':
