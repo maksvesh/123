@@ -1718,6 +1718,9 @@
     } else if (writes.length) {
       actions = '<div class="gh-actions"><button data-gh-run>Выполнить</button><button data-gh-cancel class="ghost">Отмена</button></div>';
     }
+    const known = new Set([...GH_READ_OPS, ...GH_WRITE_OPS, 'list_repos']);
+    const bad = parseGhLines(code).filter((o) => o.op === '?' || !known.has(o.op));
+    if (bad.length) actions += `<div class="hint pad">⚠ Не распознано: ${esc(bad.map((o) => o.raw || o.op).join('; '))}</div>`;
     if (out) actions += `<div class="gh-result"><div class="hint pad">Итог:</div><pre>${esc(out)}</pre></div>`;
     return `<div class="code" data-lang="gh">
       <div class="code-head"><span>GitHub</span></div>
@@ -1758,7 +1761,10 @@
     renderMessages(false);
     const results = [];
     for (const o of parseGhLines(code)) {
-      if (!(GH_READ_OPS.has(o.op) || GH_WRITE_OPS.has(o.op) || o.op === 'list_repos')) continue;
+      if (!(GH_READ_OPS.has(o.op) || GH_WRITE_OPS.has(o.op) || o.op === 'list_repos')) {
+        results.push(`${o.op === '?' ? o.raw : o.op}: ошибка: команда не распознана (проверь название операции и JSON)`);
+        continue;
+      }
       ghProg.set(code, `${o.op}${o.path ? ' ' + o.path : ''}`);
       renderMessages(false);
       results.push(await runGhOp(o));
