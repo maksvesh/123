@@ -141,6 +141,16 @@
   }
 
   let openedFile = null;
+  // Ссылка открывается внутри приложения: на Android — в Custom Tabs, в ПК — в отдельном окне
+  function openLink(url) {
+    const plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.RanvikBluetooth;
+    if (NATIVE && plugin && plugin.openUrl) {
+      plugin.openUrl({ url }).catch(() => window.open(url, '_blank', 'noopener'));
+      return;
+    }
+    window.open(url, '_blank', 'noopener');
+  }
+
   function openFile(name, href, lang) {
     const m = dataUrlParts(href);
     if (!m) { toast('Файл повреждён'); return; }
@@ -587,6 +597,12 @@
     let out = esc(s).replace(/`([^`\n]+)`/g, (_, c) => {
       codes.push(c);
       return `\u0000${codes.length - 1}\u0000`;
+    });
+    // Ссылки: [текст](https://…) и голые https://… становятся кликабельными
+    out = out.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<]+)/g, (m, text, mdUrl, bare) => {
+      if (mdUrl) return `<a href="${mdUrl}" data-link="${mdUrl}">${text}</a>`;
+      const url = bare.replace(/[.,;:!?)\]]+$/, '');
+      return `<a href="${url}" data-link="${url}">${url}</a>${bare.slice(url.length)}`;
     });
     out = out
       .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
@@ -2522,6 +2538,8 @@
     });
 
     $('#messages').onclick = (e) => {
+      const linkEl = e.target.closest('a[data-link]');
+      if (linkEl) { e.preventDefault(); openLink(linkEl.dataset.link); return; }
       const attImg = e.target.closest('.atts img');
       if (attImg) { openFile(attImg.alt || 'image', attImg.src); return; }
       const runImg = e.target.closest('.run-img');

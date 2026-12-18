@@ -15,6 +15,7 @@ import android.util.Base64;
 import android.os.Build;
 import android.provider.Settings;
 
+import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSArray;
@@ -70,6 +71,23 @@ public class RanvikBluetoothPlugin extends Plugin {
 
     private boolean hasBtPermission() {
         return !needsRuntimePermission() || getPermissionState("bluetooth") == PermissionState.GRANTED;
+    }
+
+    @PluginMethod
+    public void openUrl(PluginCall call) {
+        String url = call.getString("url", "");
+        if (!url.startsWith("https://") && !url.startsWith("http://")) {
+            call.reject("Неверная ссылка");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            try {
+                new CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(getContext(), Uri.parse(url));
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("Не удалось открыть ссылку: " + e.getMessage());
+            }
+        });
     }
 
     @PluginMethod

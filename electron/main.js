@@ -22,12 +22,28 @@ function createWindow() {
 
   win.loadFile(path.join(__dirname, '..', 'www', 'index.html'));
 
-  // Ссылки открываем в браузере, а не внутри приложения
+  // Ссылки открываем в отдельном окне приложения (без доступа к файлам и Node)
   win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    if (/^https?:\/\//i.test(url)) openInAppWindow(url);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (event) => event.preventDefault());
+}
+
+function openInAppWindow(url) {
+  const w = new BrowserWindow({
+    width: 1000,
+    height: 800,
+    title: 'Ranvik Chat',
+    autoHideMenuBar: true,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  // Ссылки внутри этого окна открываются в браузере системы
+  w.webContents.setWindowOpenHandler(({ url: inner }) => {
+    if (/^https?:\/\//i.test(inner)) shell.openExternal(inner);
+    return { action: 'deny' };
+  });
+  w.loadURL(url);
 }
 
 app.whenReady().then(() => {
