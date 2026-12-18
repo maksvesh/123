@@ -2187,6 +2187,17 @@
     $('#openLibrary').onclick = () => { renderLibrary(); $('#libDialog').showModal(); };
     $('#libClose').onclick = () => $('#libDialog').close();
     $('#libZip').onclick = () => zipLibrary();
+    $('#ghLoad').onclick = async () => {
+      if (!ghToken()) { toast('Сначала вставьте токен GitHub'); return; }
+      try {
+        const list = await ghFetch('/user/repos?per_page=100&sort=updated');
+        const names = list.map((r) => r.full_name);
+        $('#settingsForm').ghRepos.value = names.join('\n');
+        toast(`Найдено репозиториев: ${names.length}. Нажмите «Сохранить», чтобы применить`);
+      } catch (e) {
+        toast('Не удалось получить список: ' + (e.message || e));
+      }
+    };
     $('#ghClear').onclick = () => {
       setGhToken('');
       $('#settingsForm').ghToken.placeholder = 'не задан';
