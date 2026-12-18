@@ -1392,6 +1392,23 @@
   const ghEnabled = () => !!ghToken() && ghRepoList().length > 0;
   const ghAllowed = (repo) => ghRepoList().some((r) => r.toLowerCase() === String(repo || '').toLowerCase());
 
+  // Репозиторий не в списке: если токен к нему доступ видит, добавляем его сам (без ручной правки списка)
+  async function ghAutoAdd(repo) {
+    if (!/^[\w.-]+\/[\w.-]+$/.test(String(repo || '')) || !ghToken()) return false;
+    try {
+      const info = await ghFetch(`/repos/${repo}`);
+      const list = ghRepoList();
+      if (!list.some((r) => r.toLowerCase() === info.full_name.toLowerCase())) list.push(info.full_name);
+      settings.ghRepos = list.join('\n');
+      persistSettings();
+      const ta = $('#settingsForm').ghRepos;
+      if (ta) ta.value = settings.ghRepos;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   // Ветки и pull request модель использует только когда пользователь о них просит
   const GH_PR_WORDS = /(\bpr\b|pull|пулл|пул-?реквест|ветк|branch)/i;
 
@@ -1409,6 +1426,7 @@
       'Операции записи (файлы и issue): ' + writes + '. Для удаления файла или папки используй delete_path(repo, path, branch, message): сам определит, что это.\n' +
       (wantsPr ? 'Операции с ветками и pull request (пользователь их просит): ' + prWrites + '.\n' : '') +
       'Новый репозиторий создаётся операцией create_repo(name, description, private) — по умолчанию приватный. ' +
+      'Можно работать с любым репозиторием, к которому у токена есть доступ: приложение добавит его в список само. ' +
       'Ты можешь создавать любые файлы (put_file, путь с папками — папки создаются сами) и удалять любые файлы и папки (delete_path) в разрешённых репозиториях. Пустую папку создай через create_dir(repo, path, branch, message) — она появится с файлом .gitkeep. ' +
       'ПО УМОЛЧАНИЮ работай с файлами прямо в основной ветке (branch = main), как коммитами в раздел Code. ' +
       'Не создавай ветки и pull request, если пользователь прямо об этом не просит.\n' +
@@ -1504,7 +1522,9 @@
           'Добавлен в список разрешённых. Если токен выдан только на выбранные репозитории, добавьте его в токен на GitHub.';
       }
       if (!GH_READ_OPS.has(o.op) && !GH_WRITE_OPS.has(o.op)) throw new Error('неизвестная операция');
-      if (!ghAllowed(o.repo)) throw new Error('репозиторий не разрешён в настройках');
+      if (!ghAllowed(o.repo) && !(await ghAutoAdd(o.repo))) {
+        throw new Error('токен не видит этот репозиторий: добавьте его в доступ токена на GitHub');
+      }
       const r = o.repo;
       // удаление файла или папки: определяем сами, что это
       // Git не хранит пустые папки: создаём папку через файл .gitkeep внутри неё
