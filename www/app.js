@@ -1363,7 +1363,8 @@
   const LS_GH = 'rc.gh';
   const GH_API = 'https://api.github.com';
   const GH_READ_OPS = new Set(['list_repos', 'list_branches', 'list_commits', 'list_dir', 'get_file', 'list_issues', 'get_issue', 'list_pulls']);
-  const GH_WRITE_OPS = new Set(['create_branch', 'put_file', 'delete_file', 'create_pr']);
+  const GH_WRITE_OPS = new Set(['create_branch', 'delete_branch', 'put_file', 'delete_file', 'move_file',
+    'create_pr', 'merge_pr', 'close_pr', 'create_issue', 'comment_issue', 'close_issue']);
   const GH_MAX_ROUNDS = 6;
   const GH_MAX_CHARS = 20000;
   const ghDone = new Map(); // текст карточки -> 'done' | 'cancel'
@@ -1391,7 +1392,8 @@
       '{"op":"get_file","repo":"owner/name","path":"README.md"}\n' +
       'Операции чтения: list_repos, list_branches(repo), list_commits(repo, branch, limit), list_dir(repo, path, ref), get_file(repo, path, ref), list_issues(repo, state), get_issue(repo, number), list_pulls(repo, state).\n' +
       'Операции записи: create_branch(repo, branch, from), put_file(repo, path, branch, content, message), delete_file(repo, path, branch, message), create_pr(repo, head, base, title, body). ' +
-      'Удалить файл из репозитория: delete_file. ' +
+      'Управление: delete_branch(repo, branch); move_file(repo, from, to, branch, message) — переименовать/переместить текстовый файл; ' +
+      'merge_pr(repo, number, method: merge|squash|rebase); close_pr(repo, number); create_issue(repo, title, body); comment_issue(repo, number, body); close_issue(repo, number). ' +
       'ПО УМОЛЧАНИЮ сохраняй файлы через put_file с branch = main (основная ветка), как коммит в раздел Code. ' +
       'НЕ используй create_branch и create_pr, если пользователь прямо не написал слова «ветка» или «pull request» / «PR». ' +
       'Если пользователь просит сохранить или изменить файл без уточнений, сразу делай put_file в main.\n' +
@@ -1509,6 +1511,49 @@
           out = `Файл удалён: ${o.path} (ветка ${o.branch})`;
           break;
         }
+        case 'delete_branch':
+          await ghFetch(`/repos/${r}/git/refs/heads/${ghPath(o.branch)}`, { method: 'DELETE' });
+          out = `Ветка ${o.branch} удалена`;
+          break;
+        case 'move_file': {
+          const src = await ghFetch(`/repos/${r}/contents/${ghPath(o.from)}?ref=${encodeURIComponent(o.branch)}`);
+          const text = new TextDecoder().decode(Uint8Array.from(atob(src.content.replace(/\n/g, '')), (ch) => ch.charCodeAt(0)));
+          let dstSha;
+          try {
+            dstSha = (await ghFetch(`/repos/${r}/contents/${ghPath(o.to)}?ref=${encodeURIComponent(o.branch)}`)).sha;
+          } catch { /* целевого файла ещё нет */ }
+          const msg = o.message || `Перемещение ${o.from} → ${o.to}`;
+          await ghFetch(`/repos/${r}/contents/${ghPath(o.to)}`, {
+            method: 'PUT',
+            body: { message: msg, content: utf8ToB64(text), branch: o.branch, ...(dstSha ? { sha: dstSha } : {}) },
+          });
+          await ghFetch(`/repos/${r}/contents/${ghPath(o.from)}`, {
+            method: 'DELETE', body: { message: msg, sha: src.sha, branch: o.branch },
+          });
+          out = `Файл перемещён: ${o.from} → ${o.to} (ветка ${o.branch})`;
+          break;
+        }
+        case 'merge_pr':
+          await ghFetch(`/repos/${r}/pulls/${o.number}/merge`, { method: 'PUT', body: { merge_method: o.method || 'merge' } });
+          out = `Pull request #${o.number} слит`;
+          break;
+        case 'close_pr':
+          await ghFetch(`/repos/${r}/pulls/${o.number}`, { method: 'PATCH', body: { state: 'closed' } });
+          out = `Pull request #${o.number} закрыт`;
+          break;
+        case 'create_issue': {
+          const iss = await ghFetch(`/repos/${r}/issues`, { method: 'POST', body: { title: o.title, body: o.body || '' } });
+          out = `Issue создан: ${iss.html_url}`;
+          break;
+        }
+        case 'comment_issue':
+          await ghFetch(`/repos/${r}/issues/${o.number}/comments`, { method: 'POST', body: { body: o.body || '' } });
+          out = `Комментарий добавлен к #${o.number}`;
+          break;
+        case 'close_issue':
+          await ghFetch(`/repos/${r}/issues/${o.number}`, { method: 'PATCH', body: { state: 'closed' } });
+          out = `Issue #${o.number} закрыт`;
+          break;
         case 'create_pr': {
           const pr = await ghFetch(`/repos/${r}/pulls`, { method: 'POST', body: { title: o.title, head: o.head, base: o.base || 'main', body: o.body || '' } });
           out = `Pull request создан: ${pr.html_url}`;
