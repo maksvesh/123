@@ -1700,6 +1700,10 @@
     busy = v;
     $('#sendBtn').hidden = v;
     $('#stopBtn').hidden = !v;
+    // на Android: фоновый сервис, чтобы ответ не обрывался при сворачивании
+    if (NATIVE && window.Capacitor.Plugins && window.Capacitor.Plugins.RanvikBluetooth?.setGenerating) {
+      window.Capacitor.Plugins.RanvikBluetooth.setGenerating({ on: !!v }).catch(() => {});
+    }
   }
 
   // ============ действия пользователя ============

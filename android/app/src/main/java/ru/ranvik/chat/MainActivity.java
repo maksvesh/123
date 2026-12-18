@@ -7,6 +7,15 @@ import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    // Пока идёт генерация, JS в WebView не должен останавливаться при сворачивании окна
+    @Override
+    public void onPause() {
+        super.onPause();
+        if (GenerationService.running && getBridge() != null) {
+            getBridge().getWebView().resumeTimers();
+        }
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(RanvikBluetoothPlugin.class);

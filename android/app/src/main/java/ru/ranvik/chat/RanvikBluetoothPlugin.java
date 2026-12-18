@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothServerSocket;
 import android.bluetooth.BluetoothSocket;
 import android.content.ClipData;
+import android.content.Context;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
@@ -71,6 +72,26 @@ public class RanvikBluetoothPlugin extends Plugin {
 
     private boolean hasBtPermission() {
         return !needsRuntimePermission() || getPermissionState("bluetooth") == PermissionState.GRANTED;
+    }
+
+    // Страница сообщает, идёт ли генерация ответа: тогда приложение не усыпляется в фоне
+    @PluginMethod
+    public void setGenerating(PluginCall call) {
+        boolean on = call.getBoolean("on", false);
+        Context ctx = getContext();
+        try {
+            if (on) {
+                Intent i = new Intent(ctx, GenerationService.class);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i);
+                else ctx.startService(i);
+            } else {
+                ctx.stopService(new Intent(ctx, GenerationService.class));
+            }
+            call.resolve();
+        } catch (Exception e) {
+            // фоновый режим не обязателен: без него генерация идёт как раньше
+            call.resolve();
+        }
     }
 
     @PluginMethod
