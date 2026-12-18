@@ -56,6 +56,8 @@
   const MAX_TEXT_CHARS = 200000;
   const MAX_IMAGE_SIDE = 1600;
   const MAX_FILE_BYTES = 10 * 1024 * 1024;
+  // Файлы с точкой в начале (.env, .gitignore) и служебные имена без расширения — тоже текст
+  const TEXT_NAME = /(^|\/)(\.[a-z0-9_.-]+|dockerfile|makefile|procfile|license|readme)$/i;
   const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|xml|yaml|yml|ini|toml|log|html?|css|js|mjs|ts|jsx|tsx|py|java|kt|c|h|cpp|hpp|cs|go|rs|rb|php|sql|sh|bat|ps1|dart|swift|vue)$/i;
   const LS_SETTINGS = 'rc.settings';
   const LS_ACTIVE = 'rc.active';
@@ -1008,7 +1010,7 @@
     if (file.type.startsWith('image/')) {
       return { kind: 'image', name: file.name, dataUrl: await fileToImageDataUrl(file) };
     }
-    if (file.type.startsWith('text/') || TEXT_EXT.test(file.name)) {
+    if (file.type.startsWith('text/') || TEXT_EXT.test(file.name) || TEXT_NAME.test(file.name)) {
       let text = await file.text();
       if (text.length > MAX_TEXT_CHARS) text = text.slice(0, MAX_TEXT_CHARS) + '\n[…файл обрезан]';
       return { kind: 'text', name: file.name, text };
