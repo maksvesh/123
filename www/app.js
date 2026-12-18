@@ -2708,6 +2708,11 @@
       return false;
     };
     $('#checkUpdate').onclick = () => checkUpdate();
+    // версия: номер сборки (проставляется при сборке), либо «локальная»
+    {
+      const b = Number(window.RANVIK_BUILD) || 0;
+      $('#buildInfo').textContent = b ? `Версия: сборка ${b}` : 'Версия: локальная сборка';
+    }
     $('#updateNow').onclick = applyUpdate;
     $('#updateLater').onclick = () => {
       if (updateInfo) localStorage.setItem(LS_SKIP_BUILD, String(updateInfo.build));
