@@ -1368,6 +1368,7 @@
   const LS_GH = 'rc.gh';
   // Ключи между устройствами: на сервер уходит только шифротекст (AES-GCM, ключ из фразы через PBKDF2)
   const LS_SECRETS = 'rc.secretsEnc';
+  let sessionPass = ''; // фраза только в памяти текущей сессии, на диск не пишется
   const b64 = (u8) => btoa(String.fromCharCode(...u8));
   const unb64 = (str) => Uint8Array.from(atob(str), (c) => c.charCodeAt(0));
   const getSecretsBlob = () => { try { return JSON.parse(localStorage.getItem(LS_SECRETS) || 'null'); } catch { return null; } };
@@ -1381,7 +1382,7 @@
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const key = await secKey(pass, salt);
     const plain = new TextEncoder().encode(JSON.stringify({
-      apiKey: settings.apiKey || '', gigaSecret: settings.gigaSecret || '', gh: ghToken(),
+      apiKey: settings.apiKey || '', gigaClientId: settings.gigaClientId || '', gigaSecret: settings.gigaSecret || '', gh: ghToken(),
     }));
     const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
     return { v: 1, salt: b64(salt), iv: b64(iv), data: b64(ct) };
@@ -2150,6 +2151,11 @@
     if (newToken) setGhToken(newToken);
     settings.model = v.model || (v.provider === 'gigachat' ? 'GigaChat' : DEFAULT_SETTINGS.model);
     persistSettings();
+    if (sessionPass) {
+      sealSecrets(sessionPass)
+        .then((b) => { localStorage.setItem(LS_SECRETS, JSON.stringify(b)); if (auth) pushNow(); })
+        .catch(() => {});
+    }
     const cur = activeChat(); // модель текущего чата тоже обновляем, иначе вверху остаётся старая
     if (cur) {
       cur.model = settings.model;
@@ -2202,7 +2208,7 @@
     };
     if (withMemory) payload.memory = memory;
     if (withSettings) {
-      const { apiKey, gigaSecret, ...safe } = settings;
+      const { apiKey, gigaSecret, gigaClientId, ...safe } = settings;
       payload.settings = safe;
     }
     return JSON.stringify(payload);
@@ -2344,7 +2350,7 @@
       for (const m of data.memory) if (m && m.id && !ids.has(m.id)) memory.push(m);
     }
     if (data.settings && $('#impSettings').checked) {
-      const { apiKey, gigaSecret, ...rest } = data.settings; // секреты из файла не берём
+      const { apiKey, gigaSecret, gigaClientId, ...rest } = data.settings; // секреты из файла не берём
       settings = { ...settings, ...rest, modelLists: { ...settings.modelLists, ...(rest.modelLists || {}) } };
       persistSettings();
     }
@@ -2472,6 +2478,7 @@
       if (pass.length < 8) { toast('Фраза должна быть не короче 8 символов'); return; }
       try {
         localStorage.setItem(LS_SECRETS, JSON.stringify(await sealSecrets(pass)));
+        sessionPass = pass;
         $('#secPass').value = '';
         if (auth) { toast('Ключи зашифрованы и отправлены на синхронизацию'); pushNow(); }
         else toast('Ключи зашифрованы. Отправятся на сервер после входа в аккаунт синхронизации');
@@ -2487,8 +2494,10 @@
         const s = await openSecrets(blob, pass);
         $('#secPass').value = '';
         settings.apiKey = s.apiKey || settings.apiKey;
+        settings.gigaClientId = s.gigaClientId || settings.gigaClientId;
         settings.gigaSecret = s.gigaSecret || settings.gigaSecret;
         if (s.gh) setGhToken(s.gh);
+        sessionPass = pass;
         persistSettings({ sync: false });
         renderHeader();
         toast('Ключи загружены на это устройство');
@@ -2950,7 +2959,7 @@
   }
 
   function syncPayload() {
-    const { apiKey, gigaSecret, ...safeSettings } = settings; // секреты на сервер не отправляем
+    const { apiKey, gigaSecret, gigaClientId, ...safeSettings } = settings; // секреты на сервер не отправляем
     return { chats, memory, settings: safeSettings, vault, secretsEnc: getSecretsBlob() };
   }
 
@@ -2978,6 +2987,7 @@
         ...settings,
         ...p.settings,
         apiKey: settings.apiKey,
+        gigaClientId: settings.gigaClientId,
         gigaSecret: settings.gigaSecret,
       };
       settings.modelLists = {
