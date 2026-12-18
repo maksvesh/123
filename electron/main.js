@@ -30,7 +30,14 @@ function createWindow() {
   win.webContents.on('will-navigate', (event) => event.preventDefault());
 }
 
+// Файлы (обновления, архивы) скачиваем во внешнем браузере, а не открываем в окне приложения
+const FILE_URL = /\.(exe|msi|apk|zip|7z|rar|tar|gz|tgz)(\?|#|$)/i;
+
 function openInAppWindow(url) {
+  if (FILE_URL.test(url)) {
+    shell.openExternal(url);
+    return;
+  }
   const w = new BrowserWindow({
     width: 1000,
     height: 800,
