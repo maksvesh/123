@@ -1366,7 +1366,7 @@
   const LS_GH = 'rc.gh';
   const GH_API = 'https://api.github.com';
   const GH_READ_OPS = new Set(['list_repos', 'list_branches', 'list_commits', 'list_dir', 'get_file', 'list_issues', 'get_issue', 'list_pulls']);
-  const GH_WRITE_OPS = new Set(['create_branch', 'delete_branch', 'put_file', 'delete_file', 'move_file',
+  const GH_WRITE_OPS = new Set(['create_branch', 'delete_branch', 'put_file', 'delete_path', 'delete_file', 'move_file',
     'delete_folder', 'create_pr', 'merge_pr', 'close_pr', 'create_issue', 'comment_issue', 'close_issue']);
   const GH_MAX_ROUNDS = 6;
   const GH_MAX_CHARS = 20000;
@@ -1395,7 +1395,7 @@
   function ghInstruction(lastUserText) {
     const wantsPr = GH_PR_WORDS.test(lastUserText || '');
     const reads = 'list_repos, list_branches(repo), list_commits(repo, branch, limit), list_dir(repo, path, ref), get_file(repo, path, ref), list_issues(repo, state), get_issue(repo, number), list_pulls(repo, state)';
-    const writes = 'put_file(repo, path, branch, content, message), delete_file(repo, path, branch, message), delete_folder(repo, path, branch, message), move_file(repo, from, to, branch, message), ' +
+    const writes = 'put_file(repo, path, branch, content, message), delete_path(repo, path, branch, message), move_file(repo, from, to, branch, message), ' +
       'comment_issue(repo, number, body), create_issue(repo, title, body), close_issue(repo, number)';
     const prWrites = 'create_branch(repo, branch, from), delete_branch(repo, branch), create_pr(repo, head, base, title, body), merge_pr(repo, number, method: merge|squash|rebase), close_pr(repo, number)';
     return 'Ты можешь работать с репозиториями GitHub пользователя. Доступны только репозитории: ' + ghRepoList().join(', ') + '.\n' +
@@ -1403,7 +1403,7 @@
       '{"op":"list_dir","repo":"owner/name","path":""}\n' +
       '{"op":"get_file","repo":"owner/name","path":"README.md"}\n' +
       'Операции чтения: ' + reads + '.\n' +
-      'Операции записи (файлы и issue): ' + writes + '.\n' +
+      'Операции записи (файлы и issue): ' + writes + '. Для удаления файла или папки используй delete_path(repo, path, branch, message): сам определит, что это.\n' +
       (wantsPr ? 'Операции с ветками и pull request (пользователь их просит): ' + prWrites + '.\n' : '') +
       'ПО УМОЛЧАНИЮ работай с файлами прямо в основной ветке (branch = main), как коммитами в раздел Code. ' +
       'Не создавай ветки и pull request, если пользователь прямо об этом не просит.\n' +
@@ -1466,13 +1466,18 @@
   }
 
   async function runGhOp(o) {
-    if (['put_file', 'delete_file', 'move_file', 'delete_folder'].includes(o.op) && !o.branch) o.branch = 'main';
+    if (['put_file', 'delete_path', 'delete_file', 'move_file', 'delete_folder'].includes(o.op) && !o.branch) o.branch = 'main';
     const label = `${o.op}${o.repo ? ' ' + o.repo : ''}`;
     try {
       if (o.op === 'list_repos') return `${label}:\n${ghRepoList().join('\n')}`;
       if (!GH_READ_OPS.has(o.op) && !GH_WRITE_OPS.has(o.op)) throw new Error('неизвестная операция');
       if (!ghAllowed(o.repo)) throw new Error('репозиторий не разрешён в настройках');
       const r = o.repo;
+      // удаление файла или папки: определяем сами, что это
+      if (o.op === 'delete_path') {
+        const info = await ghFetch(`/repos/${r}/contents/${ghPath(o.path)}?ref=${encodeURIComponent(o.branch)}`);
+        return runGhOp({ ...o, op: Array.isArray(info) ? 'delete_folder' : 'delete_file' });
+      }
       let out;
       switch (o.op) {
         case 'list_branches':
