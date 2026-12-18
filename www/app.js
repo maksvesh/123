@@ -1171,7 +1171,10 @@
     if (settings.allowFiles) system += (system ? '\n\n' : '') + FILE_INSTRUCTION;
     if (settings.allowQuestions) system += (system ? '\n\n' : '') + ASK_INSTRUCTION;
     if (settings.hideSensitive) system += (system ? '\n\n' : '') + PII_INSTRUCTION;
-    if (ghEnabled()) system += (system ? '\n\n' : '') + ghInstruction();
+    if (ghEnabled()) {
+      const lastUser = [...chat.messages].reverse().find((m) => m.role === 'user');
+      system += (system ? '\n\n' : '') + ghInstruction(lastUser ? lastUser.content : '');
+    }
     if (chat.summary) system += (system ? '\n\n' : '') + 'Краткое содержание предыдущей части разговора:\n' + chat.summary;
     if (settings.useMemory && memory.length) {
       system += (system ? '\n\n' : '') +
@@ -1385,18 +1388,24 @@
   const ghEnabled = () => !!ghToken() && ghRepoList().length > 0;
   const ghAllowed = (repo) => ghRepoList().some((r) => r.toLowerCase() === String(repo || '').toLowerCase());
 
-  function ghInstruction() {
+  // Ветки и pull request модель использует только когда пользователь о них просит
+  const GH_PR_WORDS = /(\bpr\b|pull|пулл|пул-?реквест|ветк|branch)/i;
+
+  function ghInstruction(lastUserText) {
+    const wantsPr = GH_PR_WORDS.test(lastUserText || '');
+    const reads = 'list_repos, list_branches(repo), list_commits(repo, branch, limit), list_dir(repo, path, ref), get_file(repo, path, ref), list_issues(repo, state), get_issue(repo, number), list_pulls(repo, state)';
+    const writes = 'put_file(repo, path, branch, content, message), delete_file(repo, path, branch, message), delete_folder(repo, path, branch, message), move_file(repo, from, to, branch, message), ' +
+      'comment_issue(repo, number, body), create_issue(repo, title, body), close_issue(repo, number)';
+    const prWrites = 'create_branch(repo, branch, from), delete_branch(repo, branch), create_pr(repo, head, base, title, body), merge_pr(repo, number, method: merge|squash|rebase), close_pr(repo, number)';
     return 'Ты можешь работать с репозиториями GitHub пользователя. Доступны только репозитории: ' + ghRepoList().join(', ') + '.\n' +
       'Чтобы выполнить действие, напиши блок ```gh, в котором каждая строка — один JSON-объект, например:\n' +
       '{"op":"list_dir","repo":"owner/name","path":""}\n' +
       '{"op":"get_file","repo":"owner/name","path":"README.md"}\n' +
-      'Операции чтения: list_repos, list_branches(repo), list_commits(repo, branch, limit), list_dir(repo, path, ref), get_file(repo, path, ref), list_issues(repo, state), get_issue(repo, number), list_pulls(repo, state).\n' +
-      'Операции записи: create_branch(repo, branch, from), put_file(repo, path, branch, content, message), delete_file(repo, path, branch, message), create_pr(repo, head, base, title, body). ' +
-      'Управление: delete_branch(repo, branch); delete_folder(repo, path, branch, message) — удалить папку со всем содержимым одним коммитом; move_file(repo, from, to, branch, message) — переименовать/переместить текстовый файл; ' +
-      'merge_pr(repo, number, method: merge|squash|rebase); close_pr(repo, number); create_issue(repo, title, body); comment_issue(repo, number, body); close_issue(repo, number). ' +
-      'ПО УМОЛЧАНИЮ сохраняй файлы через put_file с branch = main (основная ветка), как коммит в раздел Code. ' +
-      'НЕ используй create_branch и create_pr, если пользователь прямо не написал слова «ветка» или «pull request» / «PR». ' +
-      'Если пользователь просит сохранить или изменить файл без уточнений, сразу делай put_file в main.\n' +
+      'Операции чтения: ' + reads + '.\n' +
+      'Операции записи (файлы и issue): ' + writes + '.\n' +
+      (wantsPr ? 'Операции с ветками и pull request (пользователь их просит): ' + prWrites + '.\n' : '') +
+      'ПО УМОЛЧАНИЮ работай с файлами прямо в основной ветке (branch = main), как коммитами в раздел Code. ' +
+      'Не создавай ветки и pull request, если пользователь прямо об этом не просит.\n' +
       'Записи пользователь подтверждает кнопкой, поэтому после них жди результата. Пиши «жду подтверждения», а не «удалено/сохранено»: успех пиши только по полученному результату, и если результат — ошибка или «не подтвердилось», скажи об этом.\n' +
       'Результаты чтения придут следующим сообщением. Не выдумывай содержимое файлов и репозиториев: сначала прочитай.';
   }
