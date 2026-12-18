@@ -35,6 +35,7 @@
       "target": [
         "portable"
       ]
-    }
+    },
+    "compression": "store"
   }
 }
