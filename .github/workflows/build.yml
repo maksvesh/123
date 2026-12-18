@@ -75,7 +75,7 @@ jobs:
           path: android/app/build/outputs/apk/release/app-release.apk
 
   windows:
-    name: Windows portable (.exe)
+    name: Windows installer (.exe)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -92,8 +92,8 @@ jobs:
         shell: bash
         run: echo "window.RANVIK_BUILD = ${{ github.run_number }};" > www/version.js
 
-      - name: Build portable exe
-        run: npx electron-builder --win portable --publish never
+      - name: Build Windows installer
+        run: npx electron-builder --win nsis --publish never
 
       - name: Upload exe
         uses: actions/upload-artifact@v4
@@ -116,14 +116,14 @@ jobs:
           path: assets
           merge-multiple: true
 
-      - name: Create release build-N with APK and exe
+      - name: Create release build-N with APK and installer
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mv assets/app-release.apk assets/ranvik-chat.apk
-          mv "$(ls assets/*.exe | head -1)" assets/ranvik-chat.exe
+          mv "$(ls assets/*.exe | head -1)" assets/ranvik-chat-setup.exe
           gh release create "build-${{ github.run_number }}" \
-            assets/ranvik-chat.apk assets/ranvik-chat.exe \
+            assets/ranvik-chat.apk assets/ranvik-chat-setup.exe \
             --target "${{ github.sha }}" \
             --title "Сборка ${{ github.run_number }}" \
-            --notes "Android (APK) и Windows (portable .exe). Коммит ${{ github.sha }}."
+            --notes "Android (APK) и Windows (установщик .exe). Коммит ${{ github.sha }}."
