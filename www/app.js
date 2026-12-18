@@ -1385,8 +1385,9 @@
       '{"op":"get_file","repo":"owner/name","path":"README.md"}\n' +
       'Операции чтения: list_repos, list_branches(repo), list_commits(repo, branch, limit), list_dir(repo, path, ref), get_file(repo, path, ref), list_issues(repo, state), get_issue(repo, number), list_pulls(repo, state).\n' +
       'Операции записи: create_branch(repo, branch, from), put_file(repo, path, branch, content, message), create_pr(repo, head, base, title, body). ' +
-      'Чтобы сохранить файл прямо в основную ветку репозитория (как коммит в раздел Code), используй put_file с branch основной ветки (обычно main), без create_pr. ' +
-      'Новую ветку и create_pr используй только если пользователь просит пулл-реквест или ветку.\n' +
+      'ПО УМОЛЧАНИЮ сохраняй файлы через put_file с branch = main (основная ветка), как коммит в раздел Code. ' +
+      'НЕ используй create_branch и create_pr, если пользователь прямо не написал слова «ветка» или «pull request» / «PR». ' +
+      'Если пользователь просит сохранить или изменить файл без уточнений, сразу делай put_file в main.\n' +
       'Записи пользователь подтверждает кнопкой, поэтому после них жди результата.\n' +
       'Результаты чтения придут следующим сообщением. Не выдумывай содержимое файлов и репозиториев: сначала прочитай.';
   }
