@@ -1587,13 +1587,31 @@
           const files = await ghListFiles(r, dir, o.branch);
           if (!files.length) throw new Error('папка пуста или не найдена');
           const msg = o.message || `Удаление папки ${dir}`;
-          for (const f of files) {
-            await ghFetch(`/repos/${r}/contents/${ghPath(f.path)}`, {
-              method: 'DELETE', body: { message: msg, sha: f.sha, branch: o.branch },
-            });
+          let how = 'одним коммитом';
+          try {
+            // как у git: один коммит, в котором все файлы папки удалены разом
+            const step = (name, p) => p.catch((e) => { throw new Error(`шаг «${name}»: ${e.message}`); });
+            const ref = await step('получить ветку', ghFetch(`/repos/${r}/git/ref/heads/${ghPath(o.branch)}`));
+            const parent = await step('получить коммит', ghFetch(`/repos/${r}/git/commits/${ref.object.sha}`));
+            const tree = await step('создать дерево', ghFetch(`/repos/${r}/git/trees`, {
+              method: 'POST',
+              body: { base_tree: parent.tree.sha, tree: files.map((f) => ({ path: f.path, mode: '100644', type: 'blob', sha: null })) },
+            }));
+            const commit = await step('создать коммит', ghFetch(`/repos/${r}/git/commits`, {
+              method: 'POST', body: { message: msg, tree: tree.sha, parents: [ref.object.sha] },
+            }));
+            await step('обновить ветку', ghFetch(`/repos/${r}/git/refs/heads/${ghPath(o.branch)}`, { method: 'PATCH', body: { sha: commit.sha } }));
+          } catch (e) {
+            // запасной путь: удаляем файлы по одному (как создаются файлы)
+            how = `по файлам (одна из операций не прошла: ${e.message})`;
+            for (const f of files) {
+              await ghFetch(`/repos/${r}/contents/${ghPath(f.path)}`, {
+                method: 'DELETE', body: { message: msg, sha: f.sha, branch: o.branch },
+              });
+            }
           }
           const dirGone = await ghGone(r, dir, o.branch);
-          out = dirGone ? `Папка ${dir} удалена: файлов ${files.length} (ветка ${o.branch}), проверено`
+          out = dirGone ? `Папка ${dir} удалена: файлов ${files.length}, ${how}; проверено: в ветке её нет`
             : `Удаление папки не подтвердилось: ${dir} всё ещё есть в ветке ${o.branch}`;
           break;
         }
