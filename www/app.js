@@ -433,8 +433,6 @@
       list.innerHTML = '<div class="hint pad">Чатов пока нет</div>';
       return;
     }
-    // перерисовка не должна сбрасывать прокрутку списка чатов
-    const keepScroll = list.scrollTop;
     list.innerHTML = sorted.map((c) => `
       <div class="chat-item${c.id === activeId ? ' active' : ''}">
         <button class="chat-open" data-id="${esc(c.id)}">
@@ -443,7 +441,6 @@
         </button>
         <button class="chat-del" data-del="${esc(c.id)}" title="Удалить">×</button>
       </div>`).join('');
-    list.scrollTop = keepScroll;
   }
 
   function renderMessages(force) {
