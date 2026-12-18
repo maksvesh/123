@@ -516,3 +516,8 @@ select {
 .gh-preview-list { font-family: ui-monospace, Consolas, Menlo, monospace; margin-top: 4px; word-break: break-word; }
 .gh-log-row { border-bottom: 1px solid var(--border); padding: 4px 0; }
 .gh-log-row pre { white-space: pre-wrap; margin: 2px 0 0; font-size: 12px; }
+
+/* Несколько фрагментов для ответа */
+.reply-bar { flex-wrap: wrap; gap: 6px; }
+.reply-item { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: var(--panel); font-size: 13px; max-width: 100%; }
+.reply-item button { border: none; background: transparent; cursor: pointer; color: var(--muted); }

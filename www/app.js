@@ -267,7 +267,7 @@
   let busy = false;
   let abortCtrl = null;
   let renderQueued = false;
-  let replyDraft = null;   // { id, role, quote } — на что отвечаем
+  let replyDrafts = [];    // [{ id, role, quote }] — фрагменты, на которые отвечаем (без ограничения числа)
   let editingId = null;    // id сообщения пользователя, которое редактируем
   let selectedQuote = '';  // выделенный фрагмент
   let selectedMsgId = null;
@@ -351,7 +351,7 @@
 
   function setActive(id) {
     activeId = id;
-    replyDraft = null;
+    replyDrafts = [];
     editingId = null;
     if (id) localStorage.setItem(LS_ACTIVE, id);
     else localStorage.removeItem(LS_ACTIVE);
@@ -515,9 +515,9 @@
     const editing = editingId === m.id && m.role === 'user';
     let html = '';
 
-    if (m.replyTo) {
-      html += `<div class="quote">↪ ${esc(trunc(m.replyTo.quote, 300))}</div>`;
-    }
+    // ответ может быть на несколько фрагментов; старые сообщения хранят один объект
+    const quotes = m.replyTo ? (Array.isArray(m.replyTo) ? m.replyTo : [m.replyTo]) : [];
+    for (const q of quotes) html += `<div class="quote">↪ ${esc(trunc(q.quote, 300))}</div>`;
     if (m.attachments && m.attachments.length) {
       html += '<div class="atts">' + m.attachments.map((a) => (
         a.kind === 'image'
@@ -579,15 +579,17 @@
 
   function renderReplyBar() {
     const bar = $('#replyBar');
-    if (!replyDraft) {
+    if (!replyDrafts.length) {
       bar.hidden = true;
       bar.innerHTML = '';
       return;
     }
-    const who = replyDraft.role === 'assistant' ? 'ответ ассистента' : 'ваше сообщение';
     bar.hidden = false;
-    bar.innerHTML = `<span>↪ Ответ на ${who}: «${esc(trunc(replyDraft.quote, 120))}»</span>
-      <button data-cancel-reply title="Отменить">×</button>`;
+    bar.innerHTML = replyDrafts.map((d, i) => {
+      const who = d.role === 'assistant' ? 'ассистента' : 'ваше сообщение';
+      return `<span class="reply-item">↪ ${esc(trunc(d.quote, 120))} <em class="hint">(${who})</em>
+        <button data-drop="${i}" title="Убрать фрагмент">×</button></span>`;
+    }).join('') + `<button data-cancel-reply class="ghost small">Очистить все</button>`;
   }
 
   function renderMemory() {
@@ -1188,8 +1190,12 @@
     }
     text = text.trim();
     if (m.replyTo) {
-      const who = m.replyTo.role === 'assistant' ? 'ассистента' : 'пользователя';
-      text = `Пользователь отвечает на фрагмент сообщения ${who}:\n"""\n${m.replyTo.quote}\n"""\n\n${text}`;
+      const list = Array.isArray(m.replyTo) ? m.replyTo : [m.replyTo];
+      const parts = list.map((q) => {
+        const who = q.role === 'assistant' ? 'ассистента' : 'пользователя';
+        return `Фрагмент сообщения ${who}:\n"""\n${q.quote}\n"""`;
+      });
+      text = `Пользователь отвечает на фрагменты:\n\n${parts.join('\n\n')}\n\n${text}`;
     }
     text = redactText(text);
     if (!images.length) return { role: 'user', content: text };
@@ -1954,11 +1960,11 @@
     const chat = activeChat() || newChat();
     const attachments = pending;
     pending = [];
-    const reply = replyDraft;
-    replyDraft = null;
+    const reply = replyDrafts;
+    replyDrafts = [];
     chat.model = currentModel();
     const user = { id: uid(), role: 'user', content: text, attachments, ts: Date.now() };
-    if (reply) user.replyTo = { id: reply.id, role: reply.role, quote: reply.quote };
+    if (reply.length) user.replyTo = reply.map((r) => ({ id: r.id, role: r.role, quote: r.quote }));
     chat.messages.push(user);
     if (chat.title === 'Новый чат') {
       chat.title = (text || attachments[0]?.name || 'Чат').slice(0, 60);
@@ -2131,7 +2137,8 @@
       toast('Нечего цитировать');
       return;
     }
-    replyDraft = { id: m.id, role: m.role, quote: text.slice(0, 2000) };
+    // фрагменты копятся: можно выделить несколько и ответить на все сразу
+    replyDrafts.push({ id: m.id, role: m.role, quote: text.slice(0, 2000) });
     renderReplyBar();
     $('#input').focus();
   }
@@ -2743,8 +2750,10 @@
     };
 
     $('#replyBar').onclick = (e) => {
+      const drop = e.target.closest('[data-drop]');
+      if (drop) { replyDrafts.splice(Number(drop.dataset.drop), 1); renderReplyBar(); return; }
       if (!e.target.closest('[data-cancel-reply]')) return;
-      replyDraft = null;
+      replyDrafts = [];
       renderReplyBar();
     };
 
