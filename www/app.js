@@ -1366,6 +1366,31 @@
 
   // ============ GitHub: токен только на этом устройстве, доступ только к выбранным репозиториям ============
   const LS_GH = 'rc.gh';
+  // Ключи между устройствами: на сервер уходит только шифротекст (AES-GCM, ключ из фразы через PBKDF2)
+  const LS_SECRETS = 'rc.secretsEnc';
+  const b64 = (u8) => btoa(String.fromCharCode(...u8));
+  const unb64 = (str) => Uint8Array.from(atob(str), (c) => c.charCodeAt(0));
+  const getSecretsBlob = () => { try { return JSON.parse(localStorage.getItem(LS_SECRETS) || 'null'); } catch { return null; } };
+  async function secKey(pass, salt) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 200000, hash: 'SHA-256' },
+      base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  }
+  async function sealSecrets(pass) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await secKey(pass, salt);
+    const plain = new TextEncoder().encode(JSON.stringify({
+      apiKey: settings.apiKey || '', gigaSecret: settings.gigaSecret || '', gh: ghToken(),
+    }));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
+    return { v: 1, salt: b64(salt), iv: b64(iv), data: b64(ct) };
+  }
+  async function openSecrets(blob, pass) {
+    const key = await secKey(pass, unb64(blob.salt));
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(blob.iv) }, key, unb64(blob.data));
+    return JSON.parse(new TextDecoder().decode(plain));
+  }
   const GH_API = 'https://api.github.com';
   const GH_READ_OPS = new Set(['list_repos', 'list_branches', 'list_commits', 'list_dir', 'get_file', 'list_issues', 'get_issue', 'list_pulls']);
   const GH_WRITE_OPS = new Set(['create_repo', 'delete_repo', 'create_branch', 'delete_branch', 'put_file', 'create_dir', 'delete_path', 'delete_file', 'move_file',
@@ -2442,6 +2467,35 @@
         toast('Не удалось получить список: ' + (e.message || e));
       }
     };
+    $('#secSave').onclick = async () => {
+      const pass = $('#secPass').value;
+      if (pass.length < 8) { toast('Фраза должна быть не короче 8 символов'); return; }
+      try {
+        localStorage.setItem(LS_SECRETS, JSON.stringify(await sealSecrets(pass)));
+        $('#secPass').value = '';
+        if (auth) { toast('Ключи зашифрованы и отправлены на синхронизацию'); pushNow(); }
+        else toast('Ключи зашифрованы. Отправятся на сервер после входа в аккаунт синхронизации');
+      } catch (e) {
+        toast('Не удалось зашифровать: ' + (e.message || e));
+      }
+    };
+    $('#secLoad').onclick = async () => {
+      const pass = $('#secPass').value;
+      const blob = getSecretsBlob();
+      if (!blob) { toast('На этом устройстве ещё нет ключей из синхронизации'); return; }
+      try {
+        const s = await openSecrets(blob, pass);
+        $('#secPass').value = '';
+        settings.apiKey = s.apiKey || settings.apiKey;
+        settings.gigaSecret = s.gigaSecret || settings.gigaSecret;
+        if (s.gh) setGhToken(s.gh);
+        persistSettings({ sync: false });
+        renderHeader();
+        toast('Ключи загружены на это устройство');
+      } catch {
+        toast('Неверная фраза или повреждённые данные');
+      }
+    };
     $('#ghClear').onclick = () => {
       setGhToken('');
       $('#settingsForm').ghToken.placeholder = 'не задан';
@@ -2897,12 +2951,18 @@
 
   function syncPayload() {
     const { apiKey, gigaSecret, ...safeSettings } = settings; // секреты на сервер не отправляем
-    return { chats, memory, settings: safeSettings, vault };
+    return { chats, memory, settings: safeSettings, vault, secretsEnc: getSecretsBlob() };
   }
 
   // Применить данные с сервера локально (без обратной отправки)
   function applyServer(r) {
     const p = r.payload || {};
+    if (p.secretsEnc && typeof p.secretsEnc === 'object') {
+      try { localStorage.setItem(LS_SECRETS, JSON.stringify(p.secretsEnc)); } catch { /* нет места — ничего страшного */ }
+      if (!settings.apiKey && !settings.gigaSecret && !ghToken()) {
+        toast('Введите фразу в настройках, чтобы загрузить ключи на этом устройстве');
+      }
+    }
     chats = Array.isArray(p.chats) ? p.chats : [];
     memory = Array.isArray(p.memory) ? p.memory : [];
     if (p.vault && typeof p.vault === 'object') {
