@@ -391,8 +391,8 @@ select {
   white-space: nowrap;
 }
 .only-ranvik, .only-giga { display: flex; flex-direction: column; gap: 10px; }
-.form[data-provider="gigachat"] .only-ranvik { display: none; }
-.form[data-provider="ranvik"] .only-giga { display: none; }
+.form:not([data-provider="ranvik"]) .only-ranvik { display: none; }
+.form:not([data-provider="gigachat"]) .only-giga { display: none; }
 
 /* ---------- аккаунт ---------- */
 .auth {
