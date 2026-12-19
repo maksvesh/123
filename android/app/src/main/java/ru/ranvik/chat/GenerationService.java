@@ -57,7 +57,8 @@ public class GenerationService extends Service {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ranvik:generation");
             wakeLock.setReferenceCounted(false);
         }
-        if (!wakeLock.isHeld()) wakeLock.acquire(60 * 60 * 1000L);
+        // без ограничения по времени: отпускается, когда генерация закончилась (service останавливается) или сервис уничтожен
+        if (!wakeLock.isHeld()) wakeLock.acquire();
         running = true;
         return START_NOT_STICKY;
     }
