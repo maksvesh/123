@@ -2714,6 +2714,15 @@
       const pass = $('#secPass').value;
       if (pass.length < 8) { toast('Фраза должна быть не короче 8 символов'); return; }
       try {
+        // если окно настроек открыто, шифруем то, что в полях (ещё не сохранённое), а не старые значения
+        if ($('#settingsDialog').open) {
+          const f = $('#settingsForm');
+          const v = readForm(f);
+          settings.apiKey = v.apiKey;
+          settings.gigaClientId = v.gigaClientId;
+          settings.gigaSecret = v.gigaSecret;
+          settings.localKeys = v.localKeys;
+        }
         localStorage.setItem(LS_SECRETS, JSON.stringify(await sealSecrets(pass)));
         sessionPass = pass;
         $('#secPass').value = '';
@@ -2742,6 +2751,14 @@
         form.apiKey.value = settings.apiKey;
         form.gigaClientId.value = settings.gigaClientId;
         form.gigaSecret.value = settings.gigaSecret;
+        // ключи новых провайдеров тоже: иначе «Сохранить» запишет пустые поля и сотрёт загруженные ключи
+        const lk = localKeysOf();
+        form.kGroq.value = lk.groq || '';
+        form.kOpenrouter.value = lk.openrouter || '';
+        form.kCfAccount.value = lk.cloudflareAccount || '';
+        form.kCfToken.value = lk.cloudflare || '';
+        form.kReplicate.value = lk.replicate || '';
+        showLocalKeyFields(form.provider.value);
         form.ghToken.placeholder = ghToken() ? 'сохранён на этом устройстве (введите, чтобы заменить)' : 'не задан';
         renderHeader();
         const got = [
