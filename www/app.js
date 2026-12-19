@@ -330,10 +330,9 @@
   const providerModels = (p) => (p === 'gigachat' ? [...DEFAULT_SETTINGS.modelLists.gigachat] : [...(settings.modelLists[p] || [])]);
   const modelList = () => providerModels(settings.provider);
 
-  function showLocalKeyFields(provider) {
-    document.querySelectorAll('.local-keys [data-prov]').forEach((el) => {
-      el.hidden = el.dataset.prov !== provider;
-    });
+  // Поля ключей всех провайдеров видны сразу: их легко найти, не переключая провайдер
+  function showLocalKeyFields() {
+    document.querySelectorAll('.local-keys [data-prov]').forEach((el) => { el.hidden = false; });
   }
 
   function hasCredentials() {
@@ -2288,7 +2287,7 @@
     f.kCfAccount.value = lk.cloudflareAccount || '';
     f.kCfToken.value = lk.cloudflare || '';
     f.kReplicate.value = lk.replicate || '';
-    showLocalKeyFields(f.provider.value);
+    showLocalKeyFields();
     renderGhLog();
     f.ghToken.value = '';
     f.ghToken.placeholder = ghToken() ? 'сохранён на этом устройстве (введите, чтобы заменить)' : 'не задан';
@@ -2886,7 +2885,6 @@
     sf.addEventListener('submit', onSettingsSubmit);
     sf.provider.addEventListener('change', () => {
       sf.dataset.provider = sf.provider.value;
-      showLocalKeyFields(sf.provider.value);
       // Если текущая модель не из нового провайдера — берём первую его модель
       const list = providerModels(sf.provider.value);
       // по умолчанию — модель из настроек по умолчанию (claude-haiku-5-5), если она есть у провайдера
