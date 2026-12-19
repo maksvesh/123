@@ -130,9 +130,11 @@ ipcMain.handle('update:download', async (event, { url, build }) => {
 
 // Заменяем текущий portable-файл после выхода и запускаем новую версию.
 // Скрипт ждёт, пока это приложение закроется, копирует новый .exe поверх старого и запускает его.
+let applying = false; // повторное нажатие не запускает второй скрипт
 ipcMain.handle('update:apply', () => {
   const target = process.env.PORTABLE_EXECUTABLE_FILE;
   if (!pendingUpdate) return { ok: false, error: 'Сначала скачайте обновление' };
+  if (applying) return { ok: true };
   if (!target) return { ok: false, error: 'Эта копия запущена не из portable-файла. Запустите скачанный файл вручную' };
   const q = (p) => `"${p.replace(/"/g, '')}"`;
   const script = [
@@ -145,13 +147,19 @@ ipcMain.handle('update:apply', () => {
     `set "OLD=${target}"`,
     'set /a waited=0',
     ':wait',
-    // ждём закрытия не дольше ~2 минут, дальше пробуем заменить файл как есть
+    // даём программе ~10 секунд закрыться сама
     'set /a waited+=1',
-    'if %waited% GEQ 60 goto copy',
+    'if %waited% GEQ 10 goto kill',
     'tasklist /FI "PID eq %PID%" 2>nul | find "%PID%" >nul',
     'if not errorlevel 1 (ping -n 2 127.0.0.1 >nul & goto wait)',
     'tasklist /FI "PID eq %PPID%" 2>nul | find "%PPID%" >nul',
     'if not errorlevel 1 (ping -n 2 127.0.0.1 >nul & goto wait)',
+    'goto copy',
+    ':kill',
+    // не закрылась сама: закрываем принудительно, чтобы заменить файл
+    `taskkill /PID %PID% /T /F >nul 2>&1`,
+    `taskkill /PID %PPID% /T /F >nul 2>&1`,
+    'ping -n 3 127.0.0.1 >nul',
     'set /a tries=0',
     ':copy',
     'move /Y "%NEW%" "%OLD%" >nul 2>&1',
@@ -172,6 +180,7 @@ ipcMain.handle('update:apply', () => {
   const scriptPath = path.join(os.tmpdir(), `ranvik-update-${process.pid}.cmd`);
   fs.writeFileSync(scriptPath, script, 'utf8');
   // без окна консоли; скрипт продолжает работать после закрытия программы
+  applying = true;
   spawn('cmd.exe', ['/c', scriptPath], { detached: false, stdio: 'ignore', windowsHide: true }).unref();
   setTimeout(() => app.quit(), 300);
   return { ok: true };
