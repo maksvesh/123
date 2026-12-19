@@ -143,7 +143,11 @@ ipcMain.handle('update:apply', () => {
     `set "PPID=${process.ppid}"`,
     `set "NEW=${pendingUpdate}"`,
     `set "OLD=${target}"`,
+    'set /a waited=0',
     ':wait',
+    // ждём закрытия не дольше ~2 минут, дальше пробуем заменить файл как есть
+    'set /a waited+=1',
+    'if %waited% GEQ 60 goto copy',
     'tasklist /FI "PID eq %PID%" 2>nul | find "%PID%" >nul',
     'if not errorlevel 1 (ping -n 2 127.0.0.1 >nul & goto wait)',
     'tasklist /FI "PID eq %PPID%" 2>nul | find "%PPID%" >nul',
@@ -167,7 +171,8 @@ ipcMain.handle('update:apply', () => {
   ].join('\r\n');
   const scriptPath = path.join(os.tmpdir(), `ranvik-update-${process.pid}.cmd`);
   fs.writeFileSync(scriptPath, script, 'utf8');
-  spawn('cmd.exe', ['/c', scriptPath], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  // без окна консоли; скрипт продолжает работать после закрытия программы
+  spawn('cmd.exe', ['/c', scriptPath], { detached: false, stdio: 'ignore', windowsHide: true }).unref();
   setTimeout(() => app.quit(), 300);
   return { ok: true };
 });
