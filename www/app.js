@@ -334,6 +334,7 @@
   }
 
   function hasCredentials() {
+    if (KEY_PROVIDERS.includes(settings.provider)) return !!localKeyFor(settings);
     return isGiga() ? !!(settings.gigaClientId && settings.gigaSecret) : !!settings.apiKey.trim();
   }
 
@@ -1175,7 +1176,9 @@
   ];
 
   function explicitSecrets() {
-    const list = [settings.apiKey, settings.gigaSecret, ...String(settings.hideList || '').split('\n')]
+    const lk = localKeysOf();
+    const list = [settings.apiKey, settings.gigaSecret, settings.gigaClientId, lk.groq, lk.openrouter, lk.cloudflare, lk.cloudflareAccount, lk.replicate,
+      ...String(settings.hideList || '').split('\n')]
       .map((v) => (v || '').trim())
       .filter((v) => v.length >= 3);
     return [...new Set(list)].sort((a, b) => b.length - a.length);
