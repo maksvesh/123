@@ -31,10 +31,10 @@
     modelLists: {
       ranvik: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-flash'],
       gigachat: ['GigaChat-2', 'GigaChat-2-Pro', 'GigaChat-2-Max', 'GigaChat-3-Ultra'],
-      groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b'],
-      openrouter: ['openrouter/auto'],
-      cloudflare: ['@cf/meta/llama-3.1-8b-instruct-fast', '@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/mistralai/mistral-small-3.1-24b-instruct'],
-      replicate: ['meta/meta-llama-3-8b-instruct'],
+      groq: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b'],
+      openrouter: [],
+      cloudflare: ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/mistralai/mistral-small-3.1-24b-instruct'],
+      replicate: [],
     },
   };
   // Провайдеры, для которых ключ обязателен на этом устройстве (ключи нигде, кроме устройства, не хранятся)
@@ -1405,12 +1405,14 @@
     if (KEY_PROVIDERS.includes(settings.provider) && !localKeyFor(settings)) throw new Error('Добавьте ключ провайдера в настройках (хранится только на этом устройстве)');
     if (settings.provider === 'replicate') return replicateLocal(body, signal, onDelta);
     const local = !!LOCAL_OPENAI[settings.provider];
+    // GPT-OSS на Groq отдаёт рассуждения в отдельном поле reasoning; для чата они не нужны
+    const extra = settings.provider === 'groq' && /gpt-oss/.test(body.model || '') ? { include_reasoning: false } : {};
     const res = local
       ? await fetch(LOCAL_OPENAI[settings.provider].url(localKeysOf()) + '/chat/completions', {
         method: 'POST',
         signal,
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + LOCAL_OPENAI[settings.provider].key(localKeysOf()).trim() },
-        body: JSON.stringify({ ...body, stream: settings.stream }),
+        body: JSON.stringify({ ...body, ...extra, stream: settings.stream }),
       })
       : await fetch(apiBase(settings, body.model) + '/chat/completions', {
         method: 'POST',
