@@ -59,10 +59,10 @@
         <select name="provider">
           <option value="ranvik">Ranvik API</option>
           <option value="gigachat">GigaChat (Сбер)</option>
-          <option value="groq">Groq (ключ на сервере)</option>
-          <option value="openrouter">OpenRouter (ключ на сервере)</option>
-          <option value="cloudflare">Cloudflare Workers AI (ключ на сервере)</option>
-          <option value="replicate">Replicate (ключ на сервере)</option>
+          <option value="groq">Groq</option>
+          <option value="openrouter">OpenRouter</option>
+          <option value="cloudflare">Cloudflare Workers AI</option>
+          <option value="replicate">Replicate</option>
         </select>
       </label>
 
@@ -89,6 +89,9 @@
             <option value="GIGACHAT_API_CORP">Корпоративный (GIGACHAT_API_CORP)</option>
           </select>
         </label>
+        <p class="hint">Секрет хранится на устройстве. Не публикуйте его и не вкладывайте в APK.</p>
+      </div>
+
       <div class="local-keys">
         <h4>Ключи других провайдеров (на этом устройстве)</h4>
         <label data-prov="groq">Groq: API-ключ <input name="kGroq" type="password" autocomplete="off"></label>
@@ -96,9 +99,7 @@
         <label data-prov="cloudflare">Cloudflare: ID аккаунта <input name="kCfAccount" autocomplete="off"></label>
         <label data-prov="cloudflare">Cloudflare: API-токен <input name="kCfToken" type="password" autocomplete="off"></label>
         <label data-prov="replicate">Replicate: API-токен <input name="kReplicate" type="password" autocomplete="off"></label>
-        <p class="hint">Ключи хранятся на этом устройстве. Если поле пустое, запрос пойдёт через сервер (нужен вход в аккаунт и ключ в server/.env).</p>
-      </div>
-        <p class="hint">Секрет хранится на устройстве. Не публикуйте его и не вкладывайте в APK.</p>
+        <p class="hint">Ключи хранятся на этом устройстве и нигде больше, кроме шифрованной синхронизации (если включена).</p>
       </div>
 
       <div class="model-field">
