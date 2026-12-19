@@ -555,7 +555,7 @@
     if (m.attachments && m.attachments.length) {
       html += '<div class="atts">' + m.attachments.map((a) => (
         a.kind === 'image'
-          ? `<img src="${a.dataUrl}" alt="${esc(a.name)}">`
+          ? `<img src="${esc(a.dataUrl)}" alt="${esc(a.name)}">`
           : `<span class="chip">📄 ${esc(a.name)}</span>`
       )).join('') + '</div>';
     }
@@ -2119,7 +2119,7 @@
     }
     list.innerHTML = libItems.map((it, i) => {
       const date = it.ts ? new Date(it.ts).toLocaleDateString('ru-RU') : '';
-      const thumb = libTab === 'images' ? `<img class="lib-thumb" src="${it.href}" alt="">` : '';
+      const thumb = libTab === 'images' ? `<img class="lib-thumb" src="${esc(it.href)}" alt="">` : '';
       return `<li><button type="button" class="lib-item" data-lib-open="${i}">
         ${thumb}<span class="lib-name">${esc(it.name)}</span>
         <span class="hint">${esc(it.chat)} · ${date}${it.size ? ` · ${it.size} симв.` : ''}</span>

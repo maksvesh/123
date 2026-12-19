@@ -202,6 +202,18 @@ public class RanvikBluetoothPlugin extends Plugin {
             call.reject("Нет адреса обновления");
             return;
         }
+        // Устанавливаем только APK с GitHub, по https
+        String host;
+        try {
+            URL parsed = new URL(url);
+            host = "https".equals(parsed.getProtocol()) ? parsed.getHost() : "";
+        } catch (Exception e) {
+            host = "";
+        }
+        if (!(host.equals("github.com") || host.endsWith(".githubusercontent.com"))) {
+            call.reject("Обновление можно скачать только с GitHub по https");
+            return;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getContext().getPackageManager().canRequestPackageInstalls()) {
             Intent allow = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + getContext().getPackageName()));
@@ -217,12 +229,23 @@ public class RanvikBluetoothPlugin extends Plugin {
                 File file = new File(dir, name);
                 HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
                 conn.setInstanceFollowRedirects(true);
-                try (InputStream in = conn.getInputStream(); OutputStream out = new FileOutputStream(file)) {
-                    byte[] buf = new byte[64 * 1024];
-                    int n;
-                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                conn.setConnectTimeout(20000);
+                conn.setReadTimeout(30000);
+                try {
+                    if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) {
+                        throw new IOException("сервер ответил " + conn.getResponseCode());
+                    }
+                    try (InputStream in = conn.getInputStream(); OutputStream out = new FileOutputStream(file)) {
+                        byte[] buf = new byte[64 * 1024];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    }
+                } catch (Exception e) {
+                    file.delete();
+                    throw e;
+                } finally {
+                    conn.disconnect();
                 }
-                conn.disconnect();
                 Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file);
                 Intent install = new Intent(Intent.ACTION_VIEW);
                 install.setDataAndType(uri, "application/vnd.android.package-archive");
