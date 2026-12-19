@@ -323,7 +323,11 @@
     : (cfg.baseUrl || RANVIK_DEFAULT_URL).trim().replace(/\/+$/, ''));
   // Для GigaChat список фиксированный: только модели из документации Сбера
   // Список моделей выбранного провайдера (для GigaChat — фиксированный набор из документации)
-  const providerModels = (p) => (p === 'gigachat' ? [...DEFAULT_SETTINGS.modelLists.gigachat] : [...(settings.modelLists[p] || [])]);
+  // Список моделей провайдера: сохранённый (после «Загрузить список»), а если его нет — стандартный для этого провайдера
+  const providerModels = (p) => {
+    const own = (settings.modelLists || {})[p];
+    return [...(own && own.length ? own : (DEFAULT_SETTINGS.modelLists[p] || []))];
+  };
   const modelList = () => providerModels(settings.provider);
 
   // Показываем поля только выбранного провайдера
@@ -372,7 +376,20 @@
   }
 
   async function listModels(cfg) {
-    const res = await fetch(apiBase(cfg) + '/models', { headers: await authHeaders(cfg) });
+    let url;
+    let headers;
+    if (cfg.provider === 'replicate') throw new Error('для Replicate список моделей задаётся вручную');
+    if (LOCAL_OPENAI[cfg.provider]) {
+      // Groq, OpenRouter, Cloudflare: свой адрес и свой ключ (локальный, с устройства)
+      const lo = LOCAL_OPENAI[cfg.provider];
+      if (KEY_PROVIDERS.includes(cfg.provider) && !localKeyFor(cfg)) throw new Error('сначала введите ключ провайдера');
+      url = lo.url(localKeysOf(cfg)) + '/models';
+      headers = { Authorization: 'Bearer ' + (lo.key(localKeysOf(cfg)) || '').trim() };
+    } else {
+      url = apiBase(cfg) + '/models';
+      headers = await authHeaders(cfg);
+    }
+    const res = await fetch(url, { headers });
     if (!res.ok) throw await httpError(res);
     const j = await res.json();
     const ids = (j.data || []).map((m) => m.id).filter(Boolean);
@@ -2325,7 +2342,8 @@
     Object.assign(settings, v);
     const newToken = $('#settingsForm').ghToken.value.trim();
     if (newToken) setGhToken(newToken);
-    settings.model = v.model || (v.provider === 'gigachat' ? 'GigaChat' : DEFAULT_SETTINGS.model);
+    // если модель не выбрана, берём модель, которая есть у выбранного провайдера (а не модель Ranvik)
+    settings.model = v.model || (v.provider === 'gigachat' ? 'GigaChat' : (providerModels(v.provider)[0] || DEFAULT_SETTINGS.model));
     settings.defaultModels = { ...(settings.defaultModels || {}), [v.provider]: settings.model };
     persistSettings();
     if (sessionPass) {
