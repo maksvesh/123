@@ -141,6 +141,13 @@
         <summary>Журнал операций GitHub (на этом устройстве)</summary>
         <div id="ghLogList"></div>
       </details>
+      <details class="sec-sync">
+        <summary>Ключи на других устройствах (шифрование)</summary>
+        <label>Фраза, не короче 8 символов (нигде не сохраняется, без неё ключи не открыть)
+          <input id="secPass" type="password" autocomplete="off">
+        </label>
+        <div class="row"><button type="button" id="secSave" class="ghost small">Зашифровать ключи и синхронизировать</button><button type="button" id="secLoad" class="ghost small">Загрузить ключи с этой фразой</button></div>
+      </details>
       <div class="row">
         <button type="button" id="transferBtn" class="ghost">Перенос чатов</button>
         <button type="button" id="checkUpdate" class="ghost">Проверить обновления</button>
