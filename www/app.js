@@ -27,7 +27,6 @@
     ghRepos: '',
     defaultModels: {}, // модель, которую пользователь выбрал по умолчанию для каждого провайдера
     ghBranch: 'main', // ветка GitHub по умолчанию для записи файлов
-    useServerKeys: false, // запросы к модели идут через сервер, ключи берутся с сервера
     localKeys: {}, // ключи Groq, OpenRouter, Cloudflare, Replicate — только на этом устройстве
     modelLists: {
       ranvik: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-flash'],
@@ -38,8 +37,8 @@
       replicate: ['meta/meta-llama-3-8b-instruct'],
     },
   };
-  // Провайдеры, ключи которых можно хранить на сервере или локально (на устройстве)
-  const SERVER_PROVIDERS = ['groq', 'openrouter', 'cloudflare', 'replicate'];
+  // Провайдеры, для которых ключ обязателен на этом устройстве (ключи нигде, кроме устройства, не хранятся)
+  const KEY_PROVIDERS = ['groq', 'openrouter', 'cloudflare', 'replicate'];
   // OpenAI-совместимые провайдеры: запрос идёт прямо с устройства, если задан локальный ключ
   const LOCAL_OPENAI = {
     groq: { url: () => 'https://api.groq.com/openai/v1', key: (k) => k.groq },
@@ -60,9 +59,6 @@
     else if (cfg.provider === 'replicate') v = k.replicate;
     return (v || '').trim();
   };
-  // Запрос идёт через сервер, если провайдер серверный, а локального ключа нет; либо включена опция «ключи на сервере»
-  const viaServerFor = (cfg) => !!(auth && ((SERVER_PROVIDERS.includes(cfg.provider) && !localKeyFor(cfg)) || cfg.useServerKeys));
-
   const FILE_INSTRUCTION =
     'Если пользователю нужен файл (код, документ, данные), ты можешь отправить его. ' +
     'Для этого оформи содержимое файла блоком кода, в первой строке которого после ``` указано имя файла через двоеточие, ' +
@@ -338,8 +334,6 @@
   }
 
   function hasCredentials() {
-    if (SERVER_PROVIDERS.includes(settings.provider) && localKeyFor(settings)) return true;
-    if (viaServerFor(settings)) return true;
     return isGiga() ? !!(settings.gigaClientId && settings.gigaSecret) : !!settings.apiKey.trim();
   }
 
@@ -1370,23 +1364,15 @@
   }
 
   async function complete(body, signal, onDelta) {
-    // режим «ключи на сервере»: запрос уходит на наш сервер, он подставляет ключ провайдера
-    const viaServer = viaServerFor(settings);
-    if (settings.provider === 'replicate' && !viaServer) return replicateLocal(body, signal, onDelta);
-    const local = !viaServer && !!LOCAL_OPENAI[settings.provider];
+    if (KEY_PROVIDERS.includes(settings.provider) && !localKeyFor(settings)) throw new Error('Добавьте ключ провайдера в настройках (хранится только на этом устройстве)');
+    if (settings.provider === 'replicate') return replicateLocal(body, signal, onDelta);
+    const local = !!LOCAL_OPENAI[settings.provider];
     const res = local
       ? await fetch(LOCAL_OPENAI[settings.provider].url(localKeysOf()) + '/chat/completions', {
         method: 'POST',
         signal,
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + LOCAL_OPENAI[settings.provider].key(localKeysOf()).trim() },
         body: JSON.stringify({ ...body, stream: settings.stream }),
-      })
-      : viaServer
-      ? await fetch(auth.server.replace(/\/+$/, '') + '/api/llm/chat', {
-        method: 'POST',
-        signal,
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + auth.token },
-        body: JSON.stringify({ provider: settings.provider, payload: { ...body, stream: false } }),
       })
       : await fetch(apiBase(settings, body.model) + '/chat/completions', {
         method: 'POST',
@@ -1396,7 +1382,7 @@
       });
     if (!res.ok) throw await httpError(res);
 
-    if (viaServer || !settings.stream) {
+    if (!settings.stream) {
       const j = await res.json();
       const text = j.choices?.[0]?.message?.content ?? '';
       onDelta(text);
@@ -1489,33 +1475,6 @@
 
   // ============ GitHub: токен только на этом устройстве, доступ только к выбранным репозиториям ============
   const LS_GH = 'rc.gh';
-  // Ключи между устройствами: на сервер уходит только шифротекст (AES-GCM, ключ из фразы через PBKDF2)
-  const LS_SECRETS = 'rc.secretsEnc';
-  let sessionPass = ''; // фраза только в памяти текущей сессии, на диск не пишется
-  const b64 = (u8) => btoa(String.fromCharCode(...u8));
-  const unb64 = (str) => Uint8Array.from(atob(str), (c) => c.charCodeAt(0));
-  const getSecretsBlob = () => { try { return JSON.parse(localStorage.getItem(LS_SECRETS) || 'null'); } catch { return null; } };
-  async function secKey(pass, salt) {
-    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
-    return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 200000, hash: 'SHA-256' },
-      base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-  }
-  async function sealSecrets(pass) {
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const key = await secKey(pass, salt);
-    const plain = new TextEncoder().encode(JSON.stringify({
-      apiKey: settings.apiKey || '', gigaClientId: settings.gigaClientId || '', gigaSecret: settings.gigaSecret || '', gh: ghToken(),
-      lk: localKeysOf(),
-    }));
-    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
-    return { v: 1, salt: b64(salt), iv: b64(iv), data: b64(ct) };
-  }
-  async function openSecrets(blob, pass) {
-    const key = await secKey(pass, unb64(blob.salt));
-    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(blob.iv) }, key, unb64(blob.data));
-    return JSON.parse(new TextDecoder().decode(plain));
-  }
   const GH_API = 'https://api.github.com';
   const GH_READ_OPS = new Set(['list_repos', 'list_branches', 'list_commits', 'list_dir', 'get_file', 'list_issues', 'get_issue', 'list_pulls']);
   const GH_WRITE_OPS = new Set(['create_repo', 'delete_repo', 'create_branch', 'delete_branch', 'put_file', 'create_dir', 'delete_path', 'delete_file', 'move_file',
@@ -2282,7 +2241,6 @@
     f.hideList.value = settings.hideList || '';
     f.ghRepos.value = settings.ghRepos || '';
     f.ghBranch.value = settings.ghBranch || 'main';
-    f.useServerKeys.checked = !!settings.useServerKeys;
     const lk = localKeysOf();
     f.kGroq.value = lk.groq || '';
     f.kOpenrouter.value = lk.openrouter || '';
@@ -2321,7 +2279,6 @@
       hideList: f.hideList.value,
       ghRepos: f.ghRepos.value,
       ghBranch: f.ghBranch.value.trim() || 'main',
-      useServerKeys: f.useServerKeys.checked,
       localKeys: {
         groq: f.kGroq.value.trim(),
         openrouter: f.kOpenrouter.value.trim(),
@@ -2341,11 +2298,6 @@
     settings.model = v.model || (v.provider === 'gigachat' ? 'GigaChat' : DEFAULT_SETTINGS.model);
     settings.defaultModels = { ...(settings.defaultModels || {}), [v.provider]: settings.model };
     persistSettings();
-    if (sessionPass) {
-      sealSecrets(sessionPass)
-        .then((b) => { localStorage.setItem(LS_SECRETS, JSON.stringify(b)); if (auth) pushNow(); })
-        .catch(() => {});
-    }
     const cur = activeChat(); // модель текущего чата тоже обновляем, иначе вверху остаётся старая
     if (cur) {
       cur.model = settings.model;
@@ -2663,50 +2615,6 @@
         toast(`Найдено репозиториев: ${names.length}. Нажмите «Сохранить», чтобы применить`);
       } catch (e) {
         toast('Не удалось получить список: ' + (e.message || e));
-      }
-    };
-    $('#secSave').onclick = async () => {
-      const pass = $('#secPass').value;
-      if (pass.length < 8) { toast('Фраза должна быть не короче 8 символов'); return; }
-      try {
-        localStorage.setItem(LS_SECRETS, JSON.stringify(await sealSecrets(pass)));
-        sessionPass = pass;
-        $('#secPass').value = '';
-        if (auth) { toast('Ключи зашифрованы и отправлены на синхронизацию'); pushNow(); }
-        else toast('Ключи зашифрованы. Отправятся на сервер после входа в аккаунт синхронизации');
-      } catch (e) {
-        toast('Не удалось зашифровать: ' + (e.message || e));
-      }
-    };
-    $('#secLoad').onclick = async () => {
-      const pass = $('#secPass').value;
-      const blob = getSecretsBlob();
-      if (!blob) { toast('На этом устройстве ещё нет ключей из синхронизации'); return; }
-      try {
-        const s = await openSecrets(blob, pass);
-        $('#secPass').value = '';
-        settings.apiKey = s.apiKey || settings.apiKey;
-        settings.gigaClientId = s.gigaClientId || settings.gigaClientId;
-        if (s.lk) settings.localKeys = s.lk;
-        settings.gigaSecret = s.gigaSecret || settings.gigaSecret;
-        if (s.gh) setGhToken(s.gh);
-        sessionPass = pass;
-        persistSettings({ sync: false });
-        // поля в настройках могли быть открыты раньше: обновляем их, иначе «Сохранить» вернёт пустые значения
-        const form = $('#settingsForm');
-        form.apiKey.value = settings.apiKey;
-        form.gigaClientId.value = settings.gigaClientId;
-        form.gigaSecret.value = settings.gigaSecret;
-        form.ghToken.placeholder = ghToken() ? 'сохранён на этом устройстве (введите, чтобы заменить)' : 'не задан';
-        renderHeader();
-        const got = [
-          settings.apiKey && 'Ranvik',
-          settings.gigaClientId && settings.gigaSecret && 'GigaChat',
-          ghToken() && 'GitHub',
-        ].filter(Boolean);
-        toast(got.length ? `Ключи загружены: ${got.join(', ')}` : 'В наборе нет ключей');
-      } catch {
-        toast('Неверная фраза или повреждённые данные');
       }
     };
     $('#ghClear').onclick = () => {
@@ -3189,18 +3097,12 @@
 
   function syncPayload() {
     const { apiKey, gigaSecret, gigaClientId, localKeys, ...safeSettings } = settings; // секреты на сервер не отправляем
-    return { chats, memory, settings: safeSettings, vault, secretsEnc: getSecretsBlob() };
+    return { chats, memory, settings: safeSettings, vault };
   }
 
   // Применить данные с сервера локально (без обратной отправки)
   function applyServer(r) {
     const p = r.payload || {};
-    if (p.secretsEnc && typeof p.secretsEnc === 'object') {
-      try { localStorage.setItem(LS_SECRETS, JSON.stringify(p.secretsEnc)); } catch { /* нет места — ничего страшного */ }
-      if (!settings.apiKey && !settings.gigaSecret && !ghToken()) {
-        toast('Введите фразу в настройках, чтобы загрузить ключи на этом устройстве');
-      }
-    }
     chats = Array.isArray(p.chats) ? p.chats : [];
     memory = Array.isArray(p.memory) ? p.memory : [];
     if (p.vault && typeof p.vault === 'object') {
