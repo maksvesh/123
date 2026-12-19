@@ -2615,7 +2615,29 @@
 
   async function applyUpdate() {
     if (!updateInfo) return;
-    // ПК: файл открывается во внешнем браузере, запускаете новый .exe вручную
+    // ПК (Electron): скачиваем новую версию в приложении, затем приложение перезапускается уже обновлённым
+    if (!BT && window.ranvikDesktop) {
+      const dsk = window.ranvikDesktop;
+      const stop = dsk.onProgress((pct) => { $('#updateText').textContent = `Скачивание обновления… ${pct}%`; });
+      try {
+        $('#updateText').textContent = 'Скачивание обновления…';
+        await dsk.downloadUpdate(updateInfo.url, updateInfo.build);
+        const r = await dsk.applyUpdate();
+        if (r && r.ok) {
+          toast('Перезапуск с новой версией…');
+        } else {
+          toast(r?.error || 'Не удалось установить обновление');
+          setUpdateBar(false);
+        }
+      } catch (e) {
+        toast('Не удалось обновить: ' + errText(e));
+        setUpdateBar(false);
+      } finally {
+        stop();
+      }
+      return;
+    }
+    // Остальное (ПК без новой версии приложения, веб): открываем файл в браузере
     if (!BT) {
       window.open(updateInfo.url, '_blank');
       return;
