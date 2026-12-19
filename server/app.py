@@ -119,25 +119,79 @@ def _giga_access():
         return _giga['token']
 
 
+# Провайдеры с ключом из .env. OpenAI-совместимые ходят одинаково; Replicate — свой API.
+OPENAI_LIKE = {
+    'ranvik': (lambda: RANVIK_URL, 'RANVIK_API_KEY'),
+    'groq': (lambda: 'https://api.groq.com/openai/v1/chat/completions', 'GROQ_API_KEY'),
+    'openrouter': (lambda: 'https://openrouter.ai/api/v1/chat/completions', 'OPENROUTER_API_KEY'),
+    'cloudflare': (lambda: 'https://api.cloudflare.com/client/v4/accounts/%s/ai/v1/chat/completions'
+                   % os.environ.get('CLOUDFLARE_ACCOUNT_ID', ''), 'CLOUDFLARE_API_TOKEN'),
+}
+REPLICATE_KEY = 'REPLICATE_API_TOKEN'
+PROVIDER_KEYS = {'ranvik': 'RANVIK_API_KEY', 'groq': 'GROQ_API_KEY', 'openrouter': 'OPENROUTER_API_KEY',
+                 'cloudflare': 'CLOUDFLARE_API_TOKEN', 'replicate': REPLICATE_KEY}
+
+
+def _replicate_call(payload):
+    token = os.environ.get(REPLICATE_KEY, '')
+    if not token:
+        raise HttpError(503, 'на сервере не задан ключ Replicate')
+    model = str(payload.get('model') or '')
+    if not re.fullmatch(r'[\w.-]+/[\w.-]+', model):
+        raise HttpError(400, 'для Replicate модель указывается как owner/name')
+    # Replicate принимает одну строку: собираем диалог текстом
+    lines = []
+    for m in payload.get('messages') or []:
+        content = m.get('content') if isinstance(m.get('content'), str) else json.dumps(m.get('content'), ensure_ascii=False)
+        tag = {'system': 'System', 'assistant': 'Assistant'}.get(m.get('role'), 'User')
+        lines.append(f'{tag}: {content}')
+    lines.append('Assistant:')
+    inp = {'prompt': '\n\n'.join(lines), 'max_tokens': int(payload.get('max_tokens') or 1024)}
+    if payload.get('temperature') is not None:
+        inp['temperature'] = float(payload['temperature'])
+    headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Prefer': 'wait=120'}
+    status, raw = _post(f'https://api.replicate.com/v1/models/{model}/predictions',
+                        json.dumps({'input': inp}).encode(), headers)
+    obj = json.loads(raw.decode('utf-8') or '{}') if raw else {}
+    # если не успел за 120 секунд — опрашиваем предсказание
+    for _ in range(60):
+        if status >= 300 or obj.get('status') in ('succeeded', 'failed', 'canceled') or not obj.get('urls'):
+            break
+        time.sleep(2)
+        req = urllib.request.Request(obj['urls']['get'], headers={'Authorization': 'Bearer ' + token})
+        with urllib.request.urlopen(req, timeout=MODEL_TIMEOUT) as r:
+            obj = json.loads(r.read().decode('utf-8'))
+    if status >= 300 or obj.get('status') != 'succeeded':
+        err = obj.get('error') or obj.get('detail') or 'код %s' % status
+        raise HttpError(502, 'Replicate не вернул ответ: %s' % err)
+    out = obj.get('output')
+    text = ''.join(out) if isinstance(out, list) else str(out or '')
+    return {'choices': [{'message': {'role': 'assistant', 'content': text}}]}
+
+
 def _model_call(provider, payload):
     payload = dict(payload)
     payload['stream'] = False
+    if provider == 'replicate':
+        return _replicate_call(payload)
     headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
     if provider == 'gigachat':
         headers['Authorization'] = 'Bearer ' + _giga_access()
         status, raw = _post(GIGA_CHAT_URL, json.dumps(payload).encode(), headers, _giga_ctx())
     else:
-        key = os.environ.get('RANVIK_API_KEY', '')
+        url_fn, key_env = OPENAI_LIKE.get(provider, OPENAI_LIKE['ranvik'])
+        key = os.environ.get(key_env, '')
         if not key:
-            raise HttpError(503, 'на сервере не задан ключ Ranvik')
+            raise HttpError(503, 'на сервере не задан ключ %s' % provider)
         headers['Authorization'] = 'Bearer ' + key
-        status, raw = _post(RANVIK_URL, json.dumps(payload).encode(), headers)
+        status, raw = _post(url_fn(), json.dumps(payload).encode(), headers)
     try:
         obj = json.loads(raw.decode('utf-8') or '{}')
     except ValueError:
         obj = {}
     if status != 200:
-        msg = (obj.get('error') or {}).get('message') if isinstance(obj.get('error'), dict) else obj.get('error')
+        err = obj.get('error')
+        msg = err.get('message') if isinstance(err, dict) else err
         raise HttpError(502, 'модель вернула ошибку (код %s): %s' % (status, msg or ''))
     return obj
 
@@ -307,15 +361,16 @@ def _dispatch(environ):
         if not user:
             raise HttpError(401, 'Нужен вход в аккаунт')
         if path == '/api/llm/status' and method == 'GET':
-            return 200, {
-                'ranvik': bool(os.environ.get('RANVIK_API_KEY')),
-                'gigachat': bool(os.environ.get('GIGA_CLIENT_ID') and os.environ.get('GIGA_SECRET')),
-            }
+            st = {p: bool(os.environ.get(env)) for p, env in PROVIDER_KEYS.items()}
+            st['gigachat'] = bool(os.environ.get('GIGA_CLIENT_ID') and os.environ.get('GIGA_SECRET'))
+            st['cloudflare'] = st['cloudflare'] and bool(os.environ.get('CLOUDFLARE_ACCOUNT_ID'))
+            return 200, st
         if path == '/api/llm/chat' and method == 'POST':
             payload = body.get('payload')
             if not isinstance(payload, dict):
                 raise HttpError(400, 'нет запроса к модели')
-            provider = 'gigachat' if body.get('provider') == 'gigachat' else 'ranvik'
+            prov = str(body.get('provider') or 'ranvik')
+            provider = prov if prov in ('gigachat', 'groq', 'openrouter', 'cloudflare', 'replicate') else 'ranvik'
             return 200, _model_call(provider, payload)
         raise HttpError(404, 'не найдено')
 

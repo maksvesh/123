@@ -31,8 +31,15 @@
     modelLists: {
       ranvik: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-flash'],
       gigachat: ['GigaChat-2', 'GigaChat-2-Pro', 'GigaChat-2-Max', 'GigaChat-3-Ultra'],
+      groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+      openrouter: ['openrouter/auto'],
+      cloudflare: ['@cf/meta/llama-3.1-8b-instruct'],
+      replicate: ['meta/meta-llama-3-8b-instruct'],
     },
   };
+  // Провайдеры, ключи которых лежат только на сервере: запросы идут через наш сервер
+  const SERVER_PROVIDERS = ['groq', 'openrouter', 'cloudflare', 'replicate'];
+  const viaServerFor = (cfg) => !!(auth && (SERVER_PROVIDERS.includes(cfg.provider) || cfg.useServerKeys));
 
   const FILE_INSTRUCTION =
     'Если пользователю нужен файл (код, документ, данные), ты можешь отправить его. ' +
@@ -302,7 +309,7 @@
   const modelList = () => providerModels(settings.provider);
 
   function hasCredentials() {
-    if (settings.useServerKeys && auth) return true;
+    if (viaServerFor(settings)) return true;
     return isGiga() ? !!(settings.gigaClientId && settings.gigaSecret) : !!settings.apiKey.trim();
   }
 
@@ -1306,7 +1313,7 @@
 
   async function complete(body, signal, onDelta) {
     // режим «ключи на сервере»: запрос уходит на наш сервер, он подставляет ключ провайдера
-    const viaServer = !!(settings.useServerKeys && auth);
+    const viaServer = viaServerFor(settings);
     const res = viaServer
       ? await fetch(auth.server.replace(/\/+$/, '') + '/api/llm/chat', {
         method: 'POST',
@@ -2219,7 +2226,7 @@
   }
 
   function readForm(f) {
-    const provider = f.provider.value === 'gigachat' ? 'gigachat' : 'ranvik';
+    const provider = f.provider.value || 'ranvik';
     return {
       provider,
       baseUrl: f.baseUrl.value.trim() || RANVIK_DEFAULT_URL,
