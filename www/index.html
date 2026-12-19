@@ -129,6 +129,14 @@
         <textarea name="ghRepos" rows="3" placeholder="maksvesh/123"></textarea>
       </label>
       <div class="row"><button type="button" id="ghLoad" class="ghost small">Загрузить репозитории из токена</button><button type="button" id="ghClear" class="ghost small">Удалить токен GitHub</button></div>
+      <div class="local-keys">
+        <label data-prov="groq">Groq: API-ключ <input name="kGroq" type="password" autocomplete="off"></label>
+        <label data-prov="openrouter">OpenRouter: API-ключ <input name="kOpenrouter" type="password" autocomplete="off"></label>
+        <label data-prov="cloudflare">Cloudflare: ID аккаунта <input name="kCfAccount" autocomplete="off"></label>
+        <label data-prov="cloudflare">Cloudflare: API-токен <input name="kCfToken" type="password" autocomplete="off"></label>
+        <label data-prov="replicate">Replicate: API-токен <input name="kReplicate" type="password" autocomplete="off"></label>
+        <p class="hint">Ключи хранятся на этом устройстве. Если поле пустое, запрос пойдёт через сервер (нужен вход в аккаунт и ключ в server/.env).</p>
+      </div>
       <details class="gh-log">
         <summary>Журнал операций GitHub (на этом устройстве)</summary>
         <div id="ghLogList"></div>

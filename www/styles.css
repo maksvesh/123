@@ -521,3 +521,7 @@ select {
 .reply-bar { flex-wrap: wrap; gap: 6px; }
 .reply-item { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: var(--panel); font-size: 13px; max-width: 100%; }
 .reply-item button { border: none; background: transparent; cursor: pointer; color: var(--muted); }
+
+/* Ключи провайдеров на этом устройстве */
+.local-keys label { display: block; margin: 6px 0; }
+.local-keys [hidden] { display: none !important; }

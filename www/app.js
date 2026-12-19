@@ -28,6 +28,7 @@
     defaultModels: {}, // модель, которую пользователь выбрал по умолчанию для каждого провайдера
     ghBranch: 'main', // ветка GitHub по умолчанию для записи файлов
     useServerKeys: false, // запросы к модели идут через сервер, ключи берутся с сервера
+    localKeys: {}, // ключи Groq, OpenRouter, Cloudflare, Replicate — только на этом устройстве
     modelLists: {
       ranvik: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-flash'],
       gigachat: ['GigaChat-2', 'GigaChat-2-Pro', 'GigaChat-2-Max', 'GigaChat-3-Ultra'],
@@ -37,9 +38,30 @@
       replicate: ['meta/meta-llama-3-8b-instruct'],
     },
   };
-  // Провайдеры, ключи которых лежат только на сервере: запросы идут через наш сервер
+  // Провайдеры, ключи которых можно хранить на сервере или локально (на устройстве)
   const SERVER_PROVIDERS = ['groq', 'openrouter', 'cloudflare', 'replicate'];
-  const viaServerFor = (cfg) => !!(auth && (SERVER_PROVIDERS.includes(cfg.provider) || cfg.useServerKeys));
+  // OpenAI-совместимые провайдеры: запрос идёт прямо с устройства, если задан локальный ключ
+  const LOCAL_OPENAI = {
+    groq: { url: () => 'https://api.groq.com/openai/v1', key: (k) => k.groq },
+    openrouter: { url: () => 'https://openrouter.ai/api/v1', key: (k) => k.openrouter },
+    cloudflare: {
+      url: (k) => `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(k.cloudflareAccount || '')}/ai/v1`,
+      key: (k) => k.cloudflare,
+    },
+  };
+  const localKeysOf = (cfg = settings) => cfg.localKeys || {};
+  // Локальный ключ текущего провайдера (пусто, если ключа на устройстве нет)
+  const localKeyFor = (cfg = settings) => {
+    const k = localKeysOf(cfg);
+    let v = '';
+    if (cfg.provider === 'groq') v = k.groq;
+    else if (cfg.provider === 'openrouter') v = k.openrouter;
+    else if (cfg.provider === 'cloudflare') v = k.cloudflare && k.cloudflareAccount ? k.cloudflare : '';
+    else if (cfg.provider === 'replicate') v = k.replicate;
+    return (v || '').trim();
+  };
+  // Запрос идёт через сервер, если провайдер серверный, а локального ключа нет; либо включена опция «ключи на сервере»
+  const viaServerFor = (cfg) => !!(auth && ((SERVER_PROVIDERS.includes(cfg.provider) && !localKeyFor(cfg)) || cfg.useServerKeys));
 
   const FILE_INSTRUCTION =
     'Если пользователю нужен файл (код, документ, данные), ты можешь отправить его. ' +
@@ -308,7 +330,14 @@
   const providerModels = (p) => (p === 'gigachat' ? [...DEFAULT_SETTINGS.modelLists.gigachat] : [...(settings.modelLists[p] || [])]);
   const modelList = () => providerModels(settings.provider);
 
+  function showLocalKeyFields(provider) {
+    document.querySelectorAll('.local-keys [data-prov]').forEach((el) => {
+      el.hidden = el.dataset.prov !== provider;
+    });
+  }
+
   function hasCredentials() {
+    if (SERVER_PROVIDERS.includes(settings.provider) && localKeyFor(settings)) return true;
     if (viaServerFor(settings)) return true;
     return isGiga() ? !!(settings.gigaClientId && settings.gigaSecret) : !!settings.apiKey.trim();
   }
@@ -1311,10 +1340,47 @@
     };
   }
 
+  // Replicate: свой API (предсказания), поэтому отдельная функция; текст собираем из диалога
+  async function replicateLocal(body, signal, onDelta) {
+    const token = localKeysOf().replicate.trim();
+    const model = String(body.model || '');
+    const lines = (body.messages || []).map((m) => {
+      const content = typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
+      return `${{ system: 'System', assistant: 'Assistant' }[m.role] || 'User'}: ${content}`;
+    });
+    lines.push('Assistant:');
+    const input = { prompt: lines.join('\n\n'), max_tokens: Number(body.max_tokens) || 1024 };
+    if (body.temperature != null) input.temperature = Number(body.temperature);
+    const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Prefer: 'wait=120' };
+    let res = await fetch(`https://api.replicate.com/v1/models/${model}/predictions`, {
+      method: 'POST', signal, headers, body: JSON.stringify({ input }),
+    });
+    if (!res.ok) throw await httpError(res);
+    let j = await res.json();
+    for (let i = 0; i < 60 && j.status !== 'succeeded' && j.status !== 'failed' && j.status !== 'canceled' && j.urls; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      res = await fetch(j.urls.get, { signal, headers: { Authorization: 'Bearer ' + token } });
+      j = await res.json();
+    }
+    if (j.status !== 'succeeded') throw new Error('Replicate не вернул ответ: ' + (j.error || j.status || 'ошибка'));
+    const text = Array.isArray(j.output) ? j.output.join('') : String(j.output || '');
+    onDelta(text);
+    return text;
+  }
+
   async function complete(body, signal, onDelta) {
     // режим «ключи на сервере»: запрос уходит на наш сервер, он подставляет ключ провайдера
     const viaServer = viaServerFor(settings);
-    const res = viaServer
+    if (settings.provider === 'replicate' && !viaServer) return replicateLocal(body, signal, onDelta);
+    const local = !viaServer && !!LOCAL_OPENAI[settings.provider];
+    const res = local
+      ? await fetch(LOCAL_OPENAI[settings.provider].url(localKeysOf()) + '/chat/completions', {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + LOCAL_OPENAI[settings.provider].key(localKeysOf()).trim() },
+        body: JSON.stringify({ ...body, stream: settings.stream }),
+      })
+      : viaServer
       ? await fetch(auth.server.replace(/\/+$/, '') + '/api/llm/chat', {
         method: 'POST',
         signal,
@@ -1439,6 +1505,7 @@
     const key = await secKey(pass, salt);
     const plain = new TextEncoder().encode(JSON.stringify({
       apiKey: settings.apiKey || '', gigaClientId: settings.gigaClientId || '', gigaSecret: settings.gigaSecret || '', gh: ghToken(),
+      lk: localKeysOf(),
     }));
     const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
     return { v: 1, salt: b64(salt), iv: b64(iv), data: b64(ct) };
@@ -2215,6 +2282,13 @@
     f.ghRepos.value = settings.ghRepos || '';
     f.ghBranch.value = settings.ghBranch || 'main';
     f.useServerKeys.checked = !!settings.useServerKeys;
+    const lk = localKeysOf();
+    f.kGroq.value = lk.groq || '';
+    f.kOpenrouter.value = lk.openrouter || '';
+    f.kCfAccount.value = lk.cloudflareAccount || '';
+    f.kCfToken.value = lk.cloudflare || '';
+    f.kReplicate.value = lk.replicate || '';
+    showLocalKeyFields(f.provider.value);
     renderGhLog();
     f.ghToken.value = '';
     f.ghToken.placeholder = ghToken() ? 'сохранён на этом устройстве (введите, чтобы заменить)' : 'не задан';
@@ -2246,6 +2320,13 @@
       ghRepos: f.ghRepos.value,
       ghBranch: f.ghBranch.value.trim() || 'main',
       useServerKeys: f.useServerKeys.checked,
+      localKeys: {
+        groq: f.kGroq.value.trim(),
+        openrouter: f.kOpenrouter.value.trim(),
+        cloudflareAccount: f.kCfAccount.value.trim(),
+        cloudflare: f.kCfToken.value.trim(),
+        replicate: f.kReplicate.value.trim(),
+      },
     };
   }
 
@@ -2315,7 +2396,7 @@
     };
     if (withMemory) payload.memory = memory;
     if (withSettings) {
-      const { apiKey, gigaSecret, gigaClientId, ...safe } = settings;
+      const { apiKey, gigaSecret, gigaClientId, localKeys, ...safe } = settings;
       payload.settings = safe;
     }
     return JSON.stringify(payload);
@@ -2457,7 +2538,7 @@
       for (const m of data.memory) if (m && m.id && !ids.has(m.id)) memory.push(m);
     }
     if (data.settings && $('#impSettings').checked) {
-      const { apiKey, gigaSecret, gigaClientId, ...rest } = data.settings; // секреты из файла не берём
+      const { apiKey, gigaSecret, gigaClientId, localKeys, ...rest } = data.settings; // секреты из файла не берём
       settings = { ...settings, ...rest, modelLists: { ...settings.modelLists, ...(rest.modelLists || {}) } };
       persistSettings();
     }
@@ -2604,6 +2685,7 @@
         $('#secPass').value = '';
         settings.apiKey = s.apiKey || settings.apiKey;
         settings.gigaClientId = s.gigaClientId || settings.gigaClientId;
+        if (s.lk) settings.localKeys = s.lk;
         settings.gigaSecret = s.gigaSecret || settings.gigaSecret;
         if (s.gh) setGhToken(s.gh);
         sessionPass = pass;
@@ -2804,6 +2886,7 @@
     sf.addEventListener('submit', onSettingsSubmit);
     sf.provider.addEventListener('change', () => {
       sf.dataset.provider = sf.provider.value;
+      showLocalKeyFields(sf.provider.value);
       // Если текущая модель не из нового провайдера — берём первую его модель
       const list = providerModels(sf.provider.value);
       // по умолчанию — модель из настроек по умолчанию (claude-haiku-5-5), если она есть у провайдера
@@ -3103,7 +3186,7 @@
   }
 
   function syncPayload() {
-    const { apiKey, gigaSecret, gigaClientId, ...safeSettings } = settings; // секреты на сервер не отправляем
+    const { apiKey, gigaSecret, gigaClientId, localKeys, ...safeSettings } = settings; // секреты на сервер не отправляем
     return { chats, memory, settings: safeSettings, vault, secretsEnc: getSecretsBlob() };
   }
 
@@ -3131,6 +3214,7 @@
         ...settings,
         ...p.settings,
         apiKey: settings.apiKey,
+        localKeys: settings.localKeys,
         gigaClientId: settings.gigaClientId,
         gigaSecret: settings.gigaSecret,
       };
