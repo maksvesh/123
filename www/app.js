@@ -62,7 +62,8 @@
   const FILE_INSTRUCTION =
     'Если пользователю нужен файл (код, документ, данные), ты можешь отправить его. ' +
     'Для этого оформи содержимое файла блоком кода, в первой строке которого после ``` указано имя файла через двоеточие, ' +
-    'например: ```file:report.md  — и закрой блок тремя обратными кавычками. Используй это только когда файл действительно нужен.';
+    'например: ```file:report.md  — и закрой блок тремя обратными кавычками. Используй это только когда файл действительно нужен. ' +
+    'Чтобы сделать GIF-анимацию, напиши Python-код с библиотекой Pillow и сохрани результат в файл с расширением .gif (например, anim.gif) — приложение запустит код, покажет анимацию и даст её скачать.';
 
   const ASK_INSTRUCTION =
     'Если запрос неоднозначен и без уточнения нельзя дать точный ответ, задай один вопрос пользователю. ' +
@@ -777,12 +778,23 @@
     runFrameReady = false;
   }
 
+  // Картинки и GIF, которые создала программа (графики matplotlib, файлы .gif из Pillow)
+  function runMedia(rec) {
+    const pics = (rec.images || []).map((b) => `<img class="run-img" alt="График" src="data:image/png;base64,${b}">`);
+    const gifs = (rec.gifs || []).map((g) => {
+      const href = `data:image/gif;base64,${g.data}`;
+      return `<figure class="run-gif"><img class="run-img" alt="${esc(g.name)}" src="${href}">
+        <figcaption><a class="dl" href="${href}" download="${esc(g.name)}">Скачать ${esc(g.name)}</a></figcaption></figure>`;
+    });
+    return [...pics, ...gifs].join('');
+  }
+
   // Вывод запуска: в ленте чата (под блоком кода) или в окне файла
   function paintRun(rec) {
     if (!rec.dialog) { renderMessages(false); return; }
     $('#fileRunWrap').hidden = false;
     $('#fileRunText').textContent = rec.text || (rec.state === 'running' ? 'Выполняется…' : '(нет вывода)');
-    $('#fileRunImgs').innerHTML = (rec.images || []).map((b) => `<img class="run-img" alt="График" src="data:image/png;base64,${b}">`).join('');
+    $('#fileRunImgs').innerHTML = runMedia(rec);
   }
 
   function finishRun(state, extra) {
@@ -830,6 +842,9 @@
     } else if (d.type === 'img') {
       (runCurrent.images = runCurrent.images || []).push(d.data);
       paintRun(runCurrent);
+    } else if (d.type === 'gif') {
+      (runCurrent.gifs = runCurrent.gifs || []).push({ name: String(d.name || 'animation.gif').replace(/[\\/:*?"<>|]+/g, '_'), data: d.data });
+      paintRun(runCurrent);
     } else if (d.type === 'done') {
       finishRun('done');
     }
@@ -867,7 +882,7 @@
     let runBtn = '';
     if (isPy) runBtn = `<button data-run ${runCurrent ? 'disabled' : ''}>▶ Запустить</button>`;
     if (isWeb) runBtn = '<button data-preview>▶ Открыть</button>';
-    const imgs = rec && rec.images ? rec.images.map((b) => `<img class="run-img" alt="График" src="data:image/png;base64,${b}">`).join('') : '';
+    const imgs = rec ? runMedia(rec) : '';
     const out = rec
       ? `<pre class="run-out">${esc(rec.text || (rec.state === 'running' ? 'Выполняется…' : '(нет вывода)'))}</pre>${imgs}`
       : '';

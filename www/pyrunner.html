@@ -59,6 +59,18 @@ _out
       proxy.destroy();
       list.forEach((b64) => send({ id, type: 'img', data: b64 }));
     } catch (err) { /* графиков нет или matplotlib не использовался */ }
+    // GIF, которые программа сохранила в рабочей папке (например, через Pillow)
+    try {
+      const py = await getPy();
+      const names = py.FS.readdir('.').filter((n) => /\.gif$/i.test(n));
+      for (const name of names) {
+        const bytes = py.FS.readFile(name);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        send({ id, type: 'gif', name, data: btoa(bin) });
+        py.FS.unlink(name);
+      }
+    } catch (err) { /* файлов GIF нет */ }
     send({ id, type: 'done' });
   });
 
