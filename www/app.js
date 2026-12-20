@@ -723,9 +723,26 @@
     const closeList = () => {
       if (list) { html += `</${list}>`; list = null; }
     };
-    for (const raw of lines) {
+    for (let li = 0; li < lines.length; li++) {
+      const raw = lines[li];
       const line = raw.trimEnd();
       let m;
+      // таблица в markdown: строка с |, вторая строка — разделитель |---|
+      if (/^\s*\|/.test(line) && li + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[li + 1])) {
+        flushPara(); closeList();
+        const cut = (r) => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+        const aligns = cut(lines[li + 1]).map((c) => (c.startsWith(':') && c.endsWith(':') ? 'center' : c.endsWith(':') ? 'right' : 'left'));
+        const head = cut(line);
+        let body = '';
+        let end = li + 2;
+        while (end < lines.length && /^\s*\|/.test(lines[end])) {
+          body += '<tr>' + cut(lines[end]).map((c, i) => `<td style="text-align:${aligns[i] || 'left'}">${inline(c)}</td>`).join('') + '</tr>';
+          end++;
+        }
+        html += `<div class="tbl"><table><thead><tr>${head.map((c, i) => `<th style="text-align:${aligns[i] || 'left'}">${inline(c)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
+        li = end - 1;
+        continue;
+      }
       if (!line.trim()) { flushPara(); closeList(); continue; }
       if ((m = line.match(/^(#{1,3})\s+(.*)$/))) {
         flushPara(); closeList();

@@ -527,3 +527,9 @@ select {
 .local-keys [hidden] { display: none !important; }
 
 .last-req pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; max-height: 320px; overflow: auto; margin: 6px 0 0; }
+
+/* таблицы из ответов модели: ровные колонки, на телефоне прокручиваются вбок */
+.tbl { overflow-x: auto; margin: 8px 0; }
+.tbl table { border-collapse: collapse; font-size: 14px; }
+.tbl th, .tbl td { border: 1px solid var(--border); padding: 4px 10px; vertical-align: top; }
+.tbl th { background: var(--panel); font-weight: 600; }
