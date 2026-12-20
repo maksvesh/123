@@ -31,26 +31,14 @@
     modelLists: {
       ranvik: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-flash'],
       gigachat: ['GigaChat-2', 'GigaChat-2-Pro', 'GigaChat-2-Max', 'GigaChat-3-Ultra'],
-      groq: ['groq-gpt-oss', 'groq-qwen'],
+      groq: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b'],
       openrouter: [],
-      cloudflare: ['cf-llama', 'cf-mistral'],
+      cloudflare: ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/mistralai/mistral-small-3.1-24b-instruct'],
       replicate: [],
     },
   };
   // Провайдеры, для которых ключ обязателен на этом устройстве (ключи нигде, кроме устройства, не хранятся)
   const KEY_PROVIDERS = ['groq', 'openrouter', 'cloudflare', 'replicate'];
-  // Короткие имена моделей новых провайдеров: в списке и в поле видны они, в запрос уходит настоящий id
-  const MODEL_ALIASES = {
-    'groq-gpt-oss': { provider: 'groq', id: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B (Groq)' },
-    'groq-qwen': { provider: 'groq', id: 'qwen/qwen3.8-27b', label: 'Qwen 3 (Groq)' },
-    'cf-llama': { provider: 'cloudflare', id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', label: 'Llama 3.3 (Cloudflare)' },
-    'cf-mistral': { provider: 'cloudflare', id: '@cf/mistralai/mistral-small-3.1-24b-instruct', label: 'Mistral Small (Cloudflare)' },
-  };
-  const modelLabel = (k) => (MODEL_ALIASES[k] ? MODEL_ALIASES[k].label : k);
-  const resolveModel = (k, provider) => {
-    const a = MODEL_ALIASES[k];
-    return a && (!provider || a.provider === provider) ? a.id : k;
-  };
   // OpenAI-совместимые провайдеры: запрос идёт прямо с устройства, если задан локальный ключ
   const LOCAL_OPENAI = {
     groq: { url: () => 'https://api.groq.com/openai/v1', key: (k) => k.groq },
@@ -684,12 +672,12 @@
   function renderModelOptions() {
     const q = $('#modelSearch').value.trim().toLowerCase();
     const all = providerModels(pickerProvider || settings.provider);
-    const list = q ? all.filter((id) => (id + ' ' + modelLabel(id)).toLowerCase().includes(q)) : all;
+    const list = q ? all.filter((id) => id.toLowerCase().includes(q)) : all;
     $('#modelCount').textContent = all.length
       ? `Показано ${list.length} из ${all.length}`
       : 'Список не загружен. Введите название ниже или загрузите список в настройках.';
     $('#modelOptions').innerHTML = list.length
-      ? list.map((id) => `<li><button data-model="${esc(id)}" class="${id === pickerCurrent ? 'current' : ''}">${esc(modelLabel(id))}</button></li>`).join('')
+      ? list.map((id) => `<li><button data-model="${esc(id)}" class="${id === pickerCurrent ? 'current' : ''}">${esc(id)}</button></li>`).join('')
       : (all.length ? '<li class="hint pad">Ничего не найдено. Введите название ниже.</li>' : '');
   }
 
@@ -1414,7 +1402,6 @@
   }
 
   async function complete(body, signal, onDelta) {
-    body = { ...body, model: resolveModel(body.model, settings.provider) };
     if (KEY_PROVIDERS.includes(settings.provider) && !localKeyFor(settings)) throw new Error('Добавьте ключ провайдера в настройках (хранится только на этом устройстве)');
     if (settings.provider === 'replicate') return replicateLocal(body, signal, onDelta);
     const local = !!LOCAL_OPENAI[settings.provider];
