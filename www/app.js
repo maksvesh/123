@@ -326,7 +326,8 @@
   // Список моделей провайдера: сохранённый (после «Загрузить список»), а если его нет — стандартный для этого провайдера
   // Для новых провайдеров (Groq, OpenRouter, Cloudflare, Replicate) список задан в приложении и не заменяется каталогом провайдера
   const providerModels = (p) => {
-    if (KEY_PROVIDERS.includes(p)) return [...DEFAULT_SETTINGS.modelLists[p]];
+    // GigaChat и новые провайдеры: только модели, которые заданы в приложении
+    if (KEY_PROVIDERS.includes(p) || p === 'gigachat') return [...DEFAULT_SETTINGS.modelLists[p]];
     const own = (settings.modelLists || {})[p];
     return [...(own && own.length ? own : (DEFAULT_SETTINGS.modelLists[p] || []))];
   };
@@ -381,7 +382,7 @@
   async function listModels(cfg) {
     let url;
     let headers;
-    if (KEY_PROVIDERS.includes(cfg.provider)) return providerModels(cfg.provider);
+    if (KEY_PROVIDERS.includes(cfg.provider) || cfg.provider === 'gigachat') return providerModels(cfg.provider);
     if (cfg.provider === 'replicate') throw new Error('для Replicate список моделей задаётся вручную');
     if (LOCAL_OPENAI[cfg.provider]) {
       // Groq, OpenRouter, Cloudflare: свой адрес и свой ключ (локальный, с устройства)
