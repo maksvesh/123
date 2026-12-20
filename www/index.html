@@ -138,6 +138,11 @@
         <textarea name="ghRepos" rows="3" placeholder="maksvesh/123"></textarea>
       </label>
       <div class="row"><button type="button" id="ghLoad" class="ghost small">Загрузить репозитории из токена</button><button type="button" id="ghClear" class="ghost small">Удалить токен GitHub</button></div>
+      <details class="last-req">
+        <summary>Последний запрос к модели (целиком)</summary>
+        <button type="button" id="showReq">Показать</button>
+        <pre id="lastReq" class="code-pre">Запросов ещё не было.</pre>
+      </details>
       <details class="gh-log">
         <summary>Журнал операций GitHub (на этом устройстве)</summary>
         <div id="ghLogList"></div>

@@ -525,3 +525,5 @@ select {
 /* Ключи провайдеров на этом устройстве */
 .local-keys label { display: block; margin: 6px 0; }
 .local-keys [hidden] { display: none !important; }
+
+.last-req pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; max-height: 320px; overflow: auto; margin: 6px 0 0; }

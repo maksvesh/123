@@ -62,8 +62,7 @@
   const FILE_INSTRUCTION =
     'Если пользователю нужен файл (код, документ, данные), ты можешь отправить его. ' +
     'Для этого оформи содержимое файла блоком кода, в первой строке которого после ``` указано имя файла через двоеточие, ' +
-    'например: ```file:report.md  — и закрой блок тремя обратными кавычками. Используй это только когда файл действительно нужен. ' +
-    'Чтобы сделать GIF-анимацию, напиши Python-код с библиотекой Pillow и сохрани результат в файл с расширением .gif (например, anim.gif) — приложение запустит код, покажет анимацию и даст её скачать.';
+    'например: ```file:report.md  — и закрой блок тремя обратными кавычками. Используй это только когда файл действительно нужен.';
 
   const ASK_INSTRUCTION =
     'Если запрос неоднозначен и без уточнения нельзя дать точный ответ, задай один вопрос пользователю. ' +
@@ -1409,19 +1408,21 @@
     const local = !!LOCAL_OPENAI[settings.provider];
     // GPT-OSS на Groq отдаёт рассуждения в отдельном поле reasoning; для чата они не нужны
     const extra = settings.provider === 'groq' && /gpt-oss/.test(body.model || '') ? { include_reasoning: false } : {};
-    const res = local
-      ? await fetch(LOCAL_OPENAI[settings.provider].url(localKeysOf()) + '/chat/completions', {
-        method: 'POST',
-        signal,
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + LOCAL_OPENAI[settings.provider].key(localKeysOf()).trim() },
-        body: JSON.stringify({ ...body, ...extra, stream: settings.stream }),
-      })
-      : await fetch(apiBase(settings, body.model) + '/chat/completions', {
-        method: 'POST',
-        signal,
-        headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
-        body: JSON.stringify({ ...body, stream: settings.stream }),
-      });
+    const reqUrl = local
+      ? LOCAL_OPENAI[settings.provider].url(localKeysOf()) + '/chat/completions'
+      : apiBase(settings, body.model) + '/chat/completions';
+    const reqHeaders = local
+      ? { 'Content-Type': 'application/json', Authorization: 'Bearer ' + LOCAL_OPENAI[settings.provider].key(localKeysOf()).trim() }
+      : { 'Content-Type': 'application/json', ...(await authHeaders()) };
+    const reqBody = local ? { ...body, ...extra, stream: settings.stream } : { ...body, stream: settings.stream };
+    // запоминаем запрос целиком (ключ скрываем), чтобы его можно было посмотреть в настройках
+    lastRequest = {
+      url: reqUrl,
+      method: 'POST',
+      headers: Object.fromEntries(Object.entries(reqHeaders).map(([k, v]) => [k, k === 'Authorization' ? String(v).replace(/ .{4}.*$/, ' ••••') : v])),
+      body: reqBody,
+    };
+    const res = await fetch(reqUrl, { method: 'POST', signal, headers: reqHeaders, body: JSON.stringify(reqBody) });
     if (!res.ok) throw await httpError(res);
 
     if (!settings.stream) {
@@ -2382,6 +2383,14 @@
     renderAll(true);
     toast('Настройки сохранены');
   }
+
+  let lastRequest = null;
+  function showLastRequest() {
+    $('#lastReq').textContent = lastRequest
+      ? JSON.stringify(lastRequest, null, 2)
+      : 'Запросов ещё не было.';
+  }
+  $('#showReq').onclick = showLastRequest;
 
   async function fetchModels() {
     const f = $('#settingsForm');
