@@ -356,6 +356,7 @@
     if (cached && Date.now() < cached.exp - 60000) return cached.token;
 
     const res = await fetch(GIGA_OAUTH_URL, {
+      signal: AbortSignal.timeout(20000),
       method: 'POST',
       headers: {
         Authorization: 'Basic ' + btoa(id + ':' + secret),
@@ -393,7 +394,8 @@
       url = apiBase(cfg) + '/models';
       headers = await authHeaders(cfg);
     }
-    const res = await fetch(url, { headers });
+    // без таймаута запрос может висеть бесконечно и статус так и остаётся «Загрузка…»
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
     if (!res.ok) throw await httpError(res);
     const j = await res.json();
     const ids = (j.data || []).map((m) => m.id).filter(Boolean);
@@ -2392,7 +2394,8 @@
       persistSettings();
       status.textContent = `Загружено моделей: ${providerModels(cfg.provider).length}`;
     } catch (e) {
-      status.textContent = 'Список не получен: ' + e.message + '. Введите название вручную.';
+      const why = e.name === 'TimeoutError' ? 'сервер не ответил за 20 секунд' : e.message;
+      status.textContent = 'Список не получен: ' + why + '. Введите название вручную.';
     }
   }
 
