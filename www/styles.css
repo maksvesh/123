@@ -533,3 +533,6 @@ select {
 .tbl table { border-collapse: collapse; font-size: 14px; }
 .tbl th, .tbl td { border: 1px solid var(--border); padding: 4px 10px; vertical-align: top; }
 .tbl th { background: var(--panel); font-weight: 600; }
+
+/* код внутри блока: не наследуем светлый фон и отступы строчного кода, текст остаётся светлым на тёмном */
+.code pre code, .md pre code { background: none; padding: 0; border-radius: 0; color: inherit; font-size: 13px; }
