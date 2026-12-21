@@ -22,6 +22,7 @@
     useMemory: true,
     allowFiles: true,
     allowQuestions: true,
+    autoInstructions: true, // подключать инструкции по тексту последнего сообщения
     hideSensitive: true,
     hideList: '',
     ghRepos: '',
@@ -64,6 +65,10 @@
     'Для этого оформи содержимое файла блоком кода, в первой строке которого после ``` указано имя файла через двоеточие, ' +
     'например: ```file:report.md  — и закрой блок тремя обратными кавычками. Используй это только когда файл действительно нужен.';
 
+  // Слова, по которым подключаются инструкции автоматически
+  const FILE_WORDS = /(файл|документ|сохрани|скачат|скачай|отчёт|отчет|скрипт|таблиц|\bкод\b|\.(py|js|html|md|txt|json|csv|docx|pdf)\b)/i;
+  const ASK_WORDS = /(уточни|спроси меня|какой (вариант|из)|выбери|помоги выбрать|что лучше|вопрос)/i;
+  const GH_WORDS = /(github|гитхаб|гит\b|репозитор|ветк|branch|\bpr\b|pull|коммит|commit|issue|папк|удали|переименуй|перемести)/i;
   const ASK_INSTRUCTION =
     'Если запрос неоднозначен и без уточнения нельзя дать точный ответ, задай один вопрос пользователю. ' +
     'Оформи вопрос блоком кода, первая строка которого: ```ask, а содержимое — JSON вида ' +
@@ -1298,13 +1303,16 @@
   function buildPayload(chat, upTo) {
     const messages = [];
     let system = (settings.system || '').trim();
-    if (settings.allowFiles) system += (system ? '\n\n' : '') + FILE_INSTRUCTION;
-    if (settings.allowQuestions) system += (system ? '\n\n' : '') + ASK_INSTRUCTION;
+    const lastUser = [...chat.messages].reverse().find((m) => m.role === 'user');
+    const lastText = lastUser ? lastUser.content : '';
+    // автоматически: инструкция подключается, только если сообщение про это; вручную — как отмечено в настройках
+    const useFiles = settings.autoInstructions ? FILE_WORDS.test(lastText) : settings.allowFiles;
+    const useAsk = settings.autoInstructions ? ASK_WORDS.test(lastText) : settings.allowQuestions;
+    const useGh = ghEnabled() && (!settings.autoInstructions || GH_WORDS.test(lastText));
+    if (useFiles) system += (system ? '\n\n' : '') + FILE_INSTRUCTION;
+    if (useAsk) system += (system ? '\n\n' : '') + ASK_INSTRUCTION;
     if (settings.hideSensitive) system += (system ? '\n\n' : '') + PII_INSTRUCTION;
-    if (ghEnabled()) {
-      const lastUser = [...chat.messages].reverse().find((m) => m.role === 'user');
-      system += (system ? '\n\n' : '') + ghInstruction(lastUser ? lastUser.content : '');
-    }
+    if (useGh) system += (system ? '\n\n' : '') + ghInstruction(lastText);
     if (chat.summary) system += (system ? '\n\n' : '') + 'Краткое содержание предыдущей части разговора:\n' + chat.summary;
     if (settings.useMemory && memory.length) {
       system += (system ? '\n\n' : '') +
@@ -2325,6 +2333,7 @@
     f.useMemory.checked = !!settings.useMemory;
     f.allowFiles.checked = !!settings.allowFiles;
     f.allowQuestions.checked = !!settings.allowQuestions;
+    f.autoInstructions.checked = !!settings.autoInstructions;
     f.hideSensitive.checked = !!settings.hideSensitive;
     f.hideList.value = settings.hideList || '';
     f.ghRepos.value = settings.ghRepos || '';
@@ -2363,6 +2372,7 @@
       useMemory: f.useMemory.checked,
       allowFiles: f.allowFiles.checked,
       allowQuestions: f.allowQuestions.checked,
+      autoInstructions: f.autoInstructions.checked,
       hideSensitive: f.hideSensitive.checked,
       hideList: f.hideList.value,
       ghRepos: f.ghRepos.value,
