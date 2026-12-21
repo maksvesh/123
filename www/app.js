@@ -32,7 +32,7 @@
       ranvik: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-flash'],
       gigachat: ['GigaChat-2', 'GigaChat-2-Pro', 'GigaChat-2-Max', 'GigaChat-3-Ultra'],
       groq: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b'],
-      openrouter: [],
+      openrouter: ['openai/gpt-oss-120b'],
       cloudflare: ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/mistralai/mistral-small-3.1-24b-instruct'],
       replicate: [],
     },
