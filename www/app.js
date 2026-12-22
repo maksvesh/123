@@ -588,7 +588,7 @@
     const el = document.createElement('div');
     el.className = 'msg ' + m.role;
     el.dataset.id = m.id;
-    const editing = editingId === m.id && m.role === 'user';
+    const editing = editingId === m.id;
     let html = '';
 
     // ответ может быть на несколько фрагментов; старые сообщения хранят один объект
@@ -610,8 +610,10 @@
       }
     } else {
       html += `<div class="meta">${esc(m.model || '')}</div>`;
-      if (m.content) {
-        html += `<div class="text md">${renderMarkdown(m.content)}</div>`;
+      if (editing) {
+        html += `<textarea class="edit-area" rows="6">${esc(m.content)}</textarea>`;
+      } else if (m.content) {
+        html += `<div class="text md">${renderMarkdown(m.content)}${m.edited ? ' <span class="hint">(изменено)</span>' : ''}</div>`;
       } else if (busy && isLast && !m.error && !m.stopped) {
         html += '<div class="text typing"><span></span><span></span><span></span></div>';
       }
@@ -621,7 +623,9 @@
 
     if (editing) {
       html += `<div class="actions-row">
-        <button data-act="save-edit" class="primary small">Сохранить и перегенерировать</button>
+        ${m.role === 'user'
+          ? '<button data-act="save-edit" class="primary small">Сохранить и перегенерировать</button>'
+          : '<button data-act="save-ai" class="primary small">Сохранить</button>'}
         <button data-act="cancel-edit" class="ghost small">Отмена</button>
       </div>`;
     } else {
@@ -633,6 +637,7 @@
           acts.push(`<span class="alt-nav"><button data-act="alt-prev" title="Предыдущий вариант">‹</button><span>${(m.vi || 0) + 1}/${total}</span><button data-act="alt-next" title="Следующий вариант">›</button></span>`);
         }
         acts.push(actionBtn('regen', 'Перегенерировать'));
+        acts.push(actionBtn('edit', 'Редактировать'));
       }
       acts.push(actionBtn('reply', 'Ответить'));
       acts.push(actionBtn('copy', 'Копировать'));
@@ -643,6 +648,37 @@
     el.innerHTML = html;
     return el;
   }
+
+  // Удаление с подтверждением: только это сообщение или это и все сообщения выше
+  let delTarget = null;
+  function openDeleteDialog(id) {
+    delTarget = id;
+    $('#delDialog').showModal();
+  }
+  function deleteMessages(upTo) {
+    const chat = activeChat();
+    if (!chat || !delTarget) return;
+    const idx = chat.messages.findIndex((x) => x.id === delTarget);
+    delTarget = null;
+    $('#delDialog').close();
+    if (idx < 0) return;
+    const removed = upTo ? idx + 1 : 1;
+    const keep = upTo ? chat.messages.slice(idx + 1) : chat.messages.filter((_, i) => i !== idx);
+    // сжатая часть: если удалена её часть, краткое содержание может содержать удалённое — сбрасываем его
+    if (upTo && (chat.compacted || 0) > idx) {
+      chat.summary = '';
+      chat.compacted = 0;
+    } else if ((chat.compacted || 0) > idx) {
+      chat.compacted = Math.max(0, (chat.compacted || 0) - removed);
+    }
+    chat.messages = keep;
+    chat.updatedAt = Date.now();
+    persistChats();
+    renderAll(true);
+  }
+  $('#delOne').onclick = () => deleteMessages(false);
+  $('#delUpTo').onclick = () => deleteMessages(true);
+  $('#delCancel').onclick = () => { delTarget = null; $('#delDialog').close(); };
 
   function renderPending() {
     const box = $('#pending');
@@ -3251,11 +3287,20 @@
           saveEdit(id, ta ? ta.value : m.content);
           break;
         }
-        case 'del':
-          if (busy) break;
-          chat.messages = chat.messages.filter((x) => x.id !== id);
+        case 'save-ai': {
+          const ta = row.querySelector('.edit-area');
+          const text = ta ? ta.value.trim() : m.content;
+          if (!text) { toast('Сообщение не может быть пустым'); break; }
+          m.content = text;
+          m.edited = true;
+          editingId = null;
           persistChats();
           renderAll(true);
+          break;
+        }
+        case 'del':
+          if (busy) break;
+          openDeleteDialog(id);
           break;
         default:
           break;
