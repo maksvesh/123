@@ -557,6 +557,19 @@
     if (force || nearBottom) box.scrollTop = box.scrollHeight;
   }
 
+  // Когда открывается клавиатура, последние сообщения должны оставаться над ней
+  function keepBottomOnKeyboard() {
+    const box = $('#messages');
+    const scrollDown = () => { box.scrollTop = box.scrollHeight; };
+    $('#input').addEventListener('focus', () => { setTimeout(scrollDown, 150); setTimeout(scrollDown, 450); });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', () => {
+        if (document.activeElement === $('#input')) scrollDown();
+      });
+    }
+  }
+  keepBottomOnKeyboard();
+
   function scheduleRender() {
     if (renderQueued) return;
     renderQueued = true;
