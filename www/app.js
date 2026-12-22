@@ -23,6 +23,7 @@
     allowFiles: true,
     allowQuestions: true,
     autoInstructions: true, // подключать инструкции по тексту последнего сообщения
+    allowGithub: true,      // давать модели инструкцию по работе с GitHub
     hideSensitive: true,
     hideList: '',
     ghRepos: '',
@@ -1321,7 +1322,7 @@
     // автоматически: инструкция подключается, только если сообщение про это; вручную — как отмечено в настройках
     const useFiles = settings.autoInstructions ? FILE_WORDS.test(lastText) : settings.allowFiles;
     const useAsk = settings.autoInstructions ? ASK_WORDS.test(lastText) : settings.allowQuestions;
-    const useGh = ghEnabled() && (!settings.autoInstructions || GH_WORDS.test(lastText));
+    const useGh = settings.allowGithub && ghEnabled() && (!settings.autoInstructions || GH_WORDS.test(lastText));
     if (useFiles) system += (system ? '\n\n' : '') + FILE_INSTRUCTION;
     if (useAsk) system += (system ? '\n\n' : '') + ASK_INSTRUCTION;
     if (settings.hideSensitive) system += (system ? '\n\n' : '') + PII_INSTRUCTION;
@@ -2347,6 +2348,7 @@
     f.allowFiles.checked = !!settings.allowFiles;
     f.allowQuestions.checked = !!settings.allowQuestions;
     f.autoInstructions.checked = !!settings.autoInstructions;
+    f.allowGithub.checked = settings.allowGithub !== false;
     f.hideSensitive.checked = !!settings.hideSensitive;
     f.hideList.value = settings.hideList || '';
     f.ghRepos.value = settings.ghRepos || '';
@@ -2386,6 +2388,7 @@
       allowFiles: f.allowFiles.checked,
       allowQuestions: f.allowQuestions.checked,
       autoInstructions: f.autoInstructions.checked,
+      allowGithub: f.allowGithub.checked,
       hideSensitive: f.hideSensitive.checked,
       hideList: f.hideList.value,
       ghRepos: f.ghRepos.value,
