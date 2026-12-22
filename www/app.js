@@ -662,8 +662,9 @@
     delTarget = null;
     $('#delDialog').close();
     if (idx < 0) return;
-    const removed = upTo ? idx + 1 : 1;
-    const keep = upTo ? chat.messages.slice(idx + 1) : chat.messages.filter((_, i) => i !== idx);
+    // «до» — удаляем это сообщение и всё ниже него; «только» — только его
+    const removed = upTo ? chat.messages.length - idx : 1;
+    const keep = upTo ? chat.messages.slice(0, idx) : chat.messages.filter((_, i) => i !== idx);
     // сжатая часть: если удалена её часть, краткое содержание может содержать удалённое — сбрасываем его
     if (upTo && (chat.compacted || 0) > idx) {
       chat.summary = '';
