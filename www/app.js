@@ -3319,7 +3319,11 @@
       }
     }
     chats = Array.isArray(p.chats) ? p.chats : [];
-    memory = Array.isArray(p.memory) ? p.memory : [];
+    // память объединяем, а не заменяем: иначе записи, сделанные на этом устройстве после последней синхронизации, пропадают
+    if (Array.isArray(p.memory)) {
+      const have = new Set(memory.map((m) => m.id));
+      for (const m of p.memory) if (m && m.id && !have.has(m.id)) memory.push(m);
+    }
     if (p.vault && typeof p.vault === 'object') {
       vault = mergeVault(vault, p.vault);
       kvSet('vault', vault).catch(() => {});
