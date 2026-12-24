@@ -253,14 +253,14 @@
     toast('Скопировано');
   }
 
+  // Скачивание текстового файла. В Android WebView ссылка с blob: не срабатывает,
+  // поэтому файл отдаём через saveFileLink (нативное сохранение в «Загрузки»).
   function download(name, text) {
-    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
+    const blob = new Blob([text], { type: 'application/json' });
+    const reader = new FileReader();
+    reader.onload = () => saveFileLink(name, reader.result);
+    reader.onerror = () => toast('Не удалось подготовить файл');
+    reader.readAsDataURL(blob);
   }
 
   // ============ хранилище ============
@@ -531,14 +531,11 @@
   // Экспорт одного чата в JSON-файл
   function exportChat(c) {
     const blob = new Blob([JSON.stringify({ chat: c }, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(c.title || 'chat').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 60)}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const name = `${(c.title || 'chat').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 60)}.json`;
+    const reader = new FileReader();
+    reader.onload = () => saveFileLink(name, reader.result);
+    reader.onerror = () => toast('Не удалось подготовить файл');
+    reader.readAsDataURL(blob);
   }
 
   function renderMessages(force) {
