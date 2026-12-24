@@ -2616,6 +2616,10 @@
     let data;
     try {
       data = JSON.parse(text);
+      // файл одного чата (кнопка ⤓ в списке) хранит чат в поле chat — приводим к общему виду
+      if (data && data.chat && typeof data.chat === 'object' && !Array.isArray(data.chats)) {
+        data = { chats: [data.chat] };
+      }
       if (!data || !Array.isArray(data.chats)) throw new Error('неверный формат файла');
     } catch (e) {
       setXferStatus('Импорт не удался: ' + errText(e));
