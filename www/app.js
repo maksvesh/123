@@ -2625,7 +2625,10 @@
       setXferStatus('Импорт не удался: ' + errText(e));
       return;
     }
-    const incoming = data.chats.filter((c) => c && c.id && Array.isArray(c.messages));
+    // импортированные чаты получают новый id: копия не перезаписывает и не путается с удалённым чатом
+    const incoming = data.chats
+      .filter((c) => c && c.id && Array.isArray(c.messages))
+      .map((c) => ({ ...c, id: uid() }));
     const byId = new Map(chats.map((c) => [c.id, c]));
     let added = 0, updated = 0, same = 0;
     for (const c of incoming) {
