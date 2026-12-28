@@ -628,7 +628,13 @@
       </div>`;
     } else {
       const acts = [];
-      if (m.role === 'user' && !busy) acts.push(actionBtn('edit', 'Редактировать'));
+      if (m.role === 'user' && !busy) {
+        const total = variantCount(m);
+        if (total > 1) {
+          acts.push(`<span class="alt-nav"><button data-act="alt-prev" title="Предыдущий вариант">‹</button><span>${(m.vi || 0) + 1}/${total}</span><button data-act="alt-next" title="Следующий вариант">›</button></span>`);
+        }
+        acts.push(actionBtn('edit', 'Редактировать'));
+      }
       if (m.role === 'assistant' && !busy) {
         const total = variantCount(m);
         if (total > 1) {
@@ -2246,6 +2252,8 @@
   // Варианты ответа: все перегенерации одного сообщения. m.vi — номер показанного варианта,
   // m.variants — сохранённые варианты (текущий сохраняется при переключении).
   const variantSnap = (m) => ({ content: m.content, model: m.model, error: m.error, stopped: m.stopped, edited: !!m.edited });
+  // Вариант сообщения пользователя: текст плюс всё, что шло после него (ответ ИИ и дальше)
+  const userSnap = (m, chat, idx) => ({ content: m.content, edited: !!m.edited, tail: chat.messages.slice(idx + 1) });
   function variantCount(m) {
     return Math.max((m.variants || []).length, (m.vi || 0) + 1);
   }
@@ -2257,6 +2265,21 @@
     const cur = m.vi || 0;
     const next = cur + dir;
     if (next < 0 || next >= variantCount(m)) return;
+    if (m.role === 'user') {
+      const uIdx = chat.messages.indexOf(m);
+      const uList = (m.variants || []).slice();
+      uList[cur] = userSnap(m, chat, uIdx);
+      const ut = uList[next];
+      m.variants = uList;
+      m.vi = next;
+      m.content = ut.content;
+      m.edited = ut.edited;
+      chat.messages = chat.messages.slice(0, uIdx + 1).concat(ut.tail || []);
+      afterTruncate(chat);
+      persistChats();
+      renderAll(true);
+      return;
+    }
     const list = (m.variants || []).slice();
     list[cur] = variantSnap(m);
     const t = list[next];
@@ -2306,6 +2329,12 @@
       toast('Сообщение не может быть пустым');
       return;
     }
+    // старый текст и ответы после него сохраняем как вариант; правка становится новым вариантом
+    const hist = (m.variants || []).slice();
+    hist[m.vi || 0] = userSnap(m, chat, idx);
+    hist.push({ content, edited: true, tail: [] });
+    m.variants = hist;
+    m.vi = hist.length - 1;
     m.content = content;
     m.edited = true;
     chat.messages = chat.messages.slice(0, idx + 1);
