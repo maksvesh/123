@@ -2245,7 +2245,7 @@
 
   // Варианты ответа: все перегенерации одного сообщения. m.vi — номер показанного варианта,
   // m.variants — сохранённые варианты (текущий сохраняется при переключении).
-  const variantSnap = (m) => ({ content: m.content, model: m.model, error: m.error, stopped: m.stopped });
+  const variantSnap = (m) => ({ content: m.content, model: m.model, error: m.error, stopped: m.stopped, edited: !!m.edited });
   function variantCount(m) {
     return Math.max((m.variants || []).length, (m.vi || 0) + 1);
   }
@@ -2266,6 +2266,7 @@
     m.model = t.model;
     m.error = t.error;
     m.stopped = t.stopped;
+    m.edited = !!t.edited;
     persistChats();
     renderMessages(false);
   }
@@ -3298,6 +3299,12 @@
           const ta = row.querySelector('.edit-area');
           const text = ta ? ta.value.trim() : m.content;
           if (!text) { toast('Сообщение не может быть пустым'); break; }
+          // старый текст сохраняем как вариант, правка становится новым вариантом (стрелки ‹ › переключают)
+          const hist = (m.variants || []).slice();
+          hist[m.vi || 0] = variantSnap(m);
+          hist.push({ content: text, model: m.model, error: undefined, stopped: undefined, edited: true });
+          m.variants = hist;
+          m.vi = hist.length - 1;
           m.content = text;
           m.edited = true;
           editingId = null;
