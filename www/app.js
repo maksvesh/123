@@ -617,6 +617,7 @@
       }
       if (m.stopped) html += '<div class="hint">Остановлено</div>';
       if (m.error) html += `<div class="err">⚠ ${esc(m.error)}</div>`;
+      if (m.usage && !editing) html += `<div class="hint">токены: вход ${m.usage.in}, выход ${m.usage.out}</div>`;
     }
 
     if (editing) {
@@ -1425,6 +1426,7 @@
       let j;
       try { j = JSON.parse(data); } catch { return; }
       if (j.error) throw new Error(j.error.message || 'Ошибка в потоке ответа');
+      if (j.usage) lastUsage = j.usage;
       const d = j.choices?.[0]?.delta?.content;
       if (d) {
         full += d;
@@ -1484,6 +1486,7 @@
   }
 
   async function complete(body, signal, onDelta) {
+    lastUsage = null;
     if (KEY_PROVIDERS.includes(settings.provider) && !localKeyFor(settings)) throw new Error('Добавьте ключ провайдера в настройках (хранится только на этом устройстве)');
     if (settings.provider === 'replicate') return replicateLocal(body, signal, onDelta);
     const local = !!LOCAL_OPENAI[settings.provider];
@@ -1508,6 +1511,7 @@
 
     if (!settings.stream) {
       const j = await res.json();
+      if (j.usage) lastUsage = j.usage;
       const text = j.choices?.[0]?.message?.content ?? '';
       onDelta(text);
       return text;
@@ -1536,10 +1540,21 @@
     return Math.ceil(chars / CHARS_PER_TOKEN);
   }
 
-  // Размер истории без уже сжатой части (плюс краткое содержание)
+  // Размер истории без уже сжатой части (плюс краткое содержание).
+  // Если есть точный расход из API (usage), берём его вход последнего ответа после сжатия
+  // и добавляем оценку только для сообщений, пришедших после него.
   function estimateTokens(chat) {
+    const from0 = chat.compacted || 0;
+    for (let i = chat.messages.length - 1; i >= from0; i--) {
+      const u = chat.messages[i].usage;
+      if (u && u.in) {
+        let t = u.in;
+        for (let k = i; k < chat.messages.length; k++) t += messageTokens(chat.messages[k]);
+        return t;
+      }
+    }
     let tokens = Math.ceil((chat.summary || '').length / CHARS_PER_TOKEN);
-    for (let i = chat.compacted || 0; i < chat.messages.length; i++) tokens += messageTokens(chat.messages[i]);
+    for (let i = from0; i < chat.messages.length; i++) tokens += messageTokens(chat.messages[i]);
     return tokens;
   }
 
@@ -2111,6 +2126,8 @@
         }),
         aborted,
       ]);
+      // расход из ответа API (usage): вход — то, что ушло в запрос, выход — сгенерированное
+      if (lastUsage) assistant.usage = { in: Number(lastUsage.prompt_tokens) || 0, out: Number(lastUsage.completion_tokens) || 0 };
     } catch (e) {
       if (e.name === 'AbortError') assistant.stopped = true;
       else assistant.error = e.message || String(e);
@@ -2495,6 +2512,7 @@
   }
 
   let lastRequest = null;
+  let lastUsage = null;
   function showLastRequest() {
     $('#lastReq').textContent = lastRequest
       ? JSON.stringify(lastRequest, null, 2)
