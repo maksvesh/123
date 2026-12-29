@@ -2,6 +2,8 @@ name: Build Ranvik Chat
 
 on:
   push:
+    branches-ignore:
+      - build-info   # служебная ветка с latest.json, её пуш не должен запускать сборку
   pull_request:
   workflow_dispatch:
 
@@ -127,3 +129,20 @@ jobs:
             --target "${{ github.sha }}" \
             --title "Сборка ${{ github.run_number }}" \
             --notes "Android (APK) и Windows (portable .exe). Коммит ${{ github.sha }}."
+
+      - name: Publish latest.json to build-info branch
+        # приложение читает этот файл из raw.githubusercontent.com, а не из API GitHub (там лимит на адрес)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N="${{ github.run_number }}"
+          BASE="https://github.com/${{ github.repository }}/releases/download/build-$N"
+          printf '{"build":%s,"apk":"%s/ranvik-chat.apk","exe":"%s/ranvik-chat.exe"}\n' "$N" "$BASE" "$BASE" > "$RUNNER_TEMP/latest.json"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan build-info-tmp
+          git rm -rf -q . || true
+          cp "$RUNNER_TEMP/latest.json" latest.json
+          git add latest.json
+          git commit -q -m "latest.json: сборка $N"
+          git push -f origin HEAD:refs/heads/build-info

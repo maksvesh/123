@@ -2755,6 +2755,8 @@
   // ============ обновления из GitHub Releases ============
   // Каждая сборка CI публикуется релизом build-N с файлами ranvik-chat.apk и ranvik-chat.exe.
   const RELEASE_API = 'https://api.github.com/repos/maksvesh/123/releases/latest';
+  // файл, который CI публикует в ветку build-info: номер сборки и ссылки. Лимита API здесь нет
+  const LATEST_URL = 'https://raw.githubusercontent.com/maksvesh/123/build-info/latest.json';
   const LS_SKIP_BUILD = 'rc.skipBuild';
   let updateInfo = null;
 
@@ -2790,6 +2792,28 @@
     let cached = null;
     try { cached = JSON.parse(localStorage.getItem(LS_UPD_CACHE) || 'null'); } catch { cached = null; }
     try {
+      // сначала latest.json (raw.githubusercontent.com); если его нет, идём через API, как раньше
+      let info = null;
+      try {
+        const lr = await fetch(LATEST_URL + '?t=' + Math.floor(Date.now() / 600000), { cache: 'no-store' });
+        if (lr.ok) {
+          const lj = await lr.json();
+          const b = Number(lj.build) || 0;
+          const u = BT ? lj.apk : lj.exe;
+          if (b && typeof u === 'string' && u.startsWith('https://')) info = { build: b, url: u };
+        }
+      } catch { info = null; }
+      if (info) {
+        if (info.build <= current) {
+          if (!silent) toast('Установлена последняя версия');
+          return;
+        }
+        if (silent && localStorage.getItem(LS_SKIP_BUILD) === String(info.build)) return;
+        updateInfo = info;
+        $('#updateText').textContent = `Доступна новая версия (сборка ${info.build})`;
+        setUpdateBar(true);
+        return;
+      }
       let rel;
       if (cached && Date.now() - cached.t < 30 * 60 * 1000) {
         rel = cached.rel;
