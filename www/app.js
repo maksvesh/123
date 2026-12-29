@@ -2784,10 +2784,26 @@
       if (!silent) toast('Это локальная сборка, проверка обновлений отключена');
       return;
     }
+    // GitHub API без входа ограничивает число запросов с одного адреса (403/429).
+    // Ответ кэшируем на 30 минут; при ограничении берём последний сохранённый ответ.
+    const LS_UPD_CACHE = 'rc.updCache';
+    let cached = null;
+    try { cached = JSON.parse(localStorage.getItem(LS_UPD_CACHE) || 'null'); } catch { cached = null; }
     try {
-      const r = await fetch(RELEASE_API, { headers: { Accept: 'application/vnd.github+json' } });
-      if (!r.ok) throw new Error('GitHub ответил ' + r.status);
-      const rel = await r.json();
+      let rel;
+      if (cached && Date.now() - cached.t < 30 * 60 * 1000) {
+        rel = cached.rel;
+      } else {
+        const r = await fetch(RELEASE_API, { headers: { Accept: 'application/vnd.github+json' } });
+        if (r.status === 403 || r.status === 429) {
+          if (cached && cached.rel) rel = cached.rel;
+          else throw new Error('GitHub временно ограничил проверки с этого адреса, попробуйте позже');
+        } else {
+          if (!r.ok) throw new Error('GitHub ответил ' + r.status);
+          rel = await r.json();
+          try { localStorage.setItem(LS_UPD_CACHE, JSON.stringify({ t: Date.now(), rel })); } catch { /* кэш необязателен */ }
+        }
+      }
       const build = Number((/^build-(\d+)$/.exec(rel.tag_name || '') || [])[1]);
       const ext = BT ? '.apk' : '.exe';
       const asset = (rel.assets || []).find((a) => a.name.toLowerCase().endsWith(ext));
