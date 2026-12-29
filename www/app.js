@@ -2797,7 +2797,11 @@
         const r = await fetch(RELEASE_API, { headers: { Accept: 'application/vnd.github+json' } });
         if (r.status === 403 || r.status === 429) {
           if (cached && cached.rel) rel = cached.rel;
-          else throw new Error('GitHub временно ограничил проверки с этого адреса, попробуйте позже');
+          else {
+            // GitHub временно не отдаёт данные с этого адреса: без ошибки, просто попросим повторить позже
+            if (!silent) toast('Проверьте обновления позже');
+            return;
+          }
         } else {
           if (!r.ok) throw new Error('GitHub ответил ' + r.status);
           rel = await r.json();
