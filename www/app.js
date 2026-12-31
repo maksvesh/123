@@ -1096,6 +1096,16 @@
   }
 
   // ============ файлы и вложения ============
+  const MAX_KEEP_BYTES = 4 * 1024 * 1024; // исходный файл сохраняется в чате, если не больше этого размера
+  function fileToDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+  }
+
   function fileToImageDataUrl(file) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(file);
@@ -1189,15 +1199,21 @@
     if (file.size > MAX_FILE_BYTES) throw new Error(`${file.name}: больше 10 МБ`);
     if (UNSUPPORTED_ARCHIVE.test(file.name)) throw new Error(`${file.name}: этот архив пока не поддерживается, сохраните как ZIP или TAR.GZ`);
     if (ARCHIVE_EXT.test(file.name) && !file.type.startsWith('image/')) return archiveToText(file);
+    // исходные байты сохраняем (до 4 МБ), чтобы в библиотеку и в GitHub уходил тот же формат, что загрузили
     if (file.type.startsWith('image/')) {
-      return { kind: 'image', name: file.name, dataUrl: await fileToImageDataUrl(file) };
+      const dataUrl = await fileToImageDataUrl(file);
+      const orig = file.size <= MAX_KEEP_BYTES ? await fileToDataUrl(file) : undefined;
+      return { kind: 'image', name: file.name, dataUrl, ...(orig ? { orig } : {}) };
     }
     if (file.type.startsWith('text/') || TEXT_EXT.test(file.name) || TEXT_NAME.test(file.name)) {
       let text = await file.text();
       if (text.length > MAX_TEXT_CHARS) text = text.slice(0, MAX_TEXT_CHARS) + '\n[…файл обрезан]';
       return { kind: 'text', name: file.name, text };
     }
-    return { kind: 'file', name: file.name, mime: file.type || 'application/octet-stream' };
+    // прочие файлы (музыка, видео, установщики, PDF): сохраняем байты, если не больше 4 МБ
+    const mime = file.type || 'application/octet-stream';
+    const dataUrl = file.size <= MAX_KEEP_BYTES ? await fileToDataUrl(file) : undefined;
+    return { kind: 'file', name: file.name, mime, ...(dataUrl ? { dataUrl } : {}) };
   }
 
   // Скачать все файлы библиотеки одним ZIP
@@ -2248,9 +2264,11 @@
         const ts = m.ts || chat.updatedAt || 0;
         for (const a of m.attachments || []) {
           if (a.kind === 'image' && a.dataUrl) {
-            lib.images.push({ name: a.name, href: a.dataUrl, chat: title, ts });
+            lib.images.push({ name: a.name, href: a.orig || a.dataUrl, chat: title, ts });
           } else if (a.kind === 'text' && typeof a.text === 'string') {
             lib.files.push({ name: a.name, href: libHref(a.name, a.text, 'text/plain'), chat: title, ts, size: a.text.length });
+          } else if (a.kind === 'file' && a.dataUrl) {
+            lib.files.push({ name: a.name, href: a.dataUrl, chat: title, ts, size: a.dataUrl.length });
           }
         }
         const re = /```([^\n`]*)\n([\s\S]*?)```/g;
