@@ -2797,8 +2797,8 @@
   // ============ обновления из GitHub Releases ============
   // Каждая сборка CI публикуется релизом build-N с файлами ranvik-chat.apk и ranvik-chat.exe.
   const RELEASE_API = 'https://api.github.com/repos/maksvesh/123/releases/latest';
-  // файл, который CI публикует в ветку build-info: номер сборки и ссылки. Лимита API здесь нет
-  const LATEST_URL = 'https://raw.githubusercontent.com/maksvesh/123/build-info/latest.json';
+  // номер последней сборки и ссылки: CI отправляет их на наш сервер. Лимита GitHub API здесь нет
+  const LATEST_URL = 'https://maksvesh.pythonanywhere.com/api/build-info';
   const LS_SKIP_BUILD = 'rc.skipBuild';
   let updateInfo = null;
 

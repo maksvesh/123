@@ -197,6 +197,37 @@ def _auth(environ, action, data):
     return 200, {'token': token, 'username': user['username']}
 
 
+BUILD_INFO_FILE = os.path.join(os.path.dirname(DATA_FILE), 'build-info.json')
+
+
+def _read_build_info():
+    try:
+        with open(BUILD_INFO_FILE, encoding='utf-8') as f:
+            info = json.load(f)
+        return info if isinstance(info, dict) else {'build': 0}
+    except (OSError, ValueError):
+        return {'build': 0}
+
+
+def _write_build_info(info):
+    try:
+        build = int(info.get('build'))
+    except (TypeError, ValueError):
+        raise HttpError(400, 'нет номера сборки')
+    apk, exe = info.get('apk'), info.get('exe')
+    if build <= 0 or not isinstance(apk, str) or not isinstance(exe, str):
+        raise HttpError(400, 'некорректные данные сборки')
+    if not (apk.startswith('https://') and exe.startswith('https://')):
+        raise HttpError(400, 'ссылки должны быть https')
+    clean = {'build': build, 'apk': apk, 'exe': exe}
+    os.makedirs(os.path.dirname(BUILD_INFO_FILE), exist_ok=True)
+    tmp = BUILD_INFO_FILE + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(clean, f, ensure_ascii=False)
+    os.replace(tmp, BUILD_INFO_FILE)
+    return {'ok': True, 'build': build}
+
+
 def _dispatch(environ):
     method = environ['REQUEST_METHOD']
     path = environ.get('PATH_INFO', '') or '/'
@@ -205,6 +236,17 @@ def _dispatch(environ):
         return 204, None
     if path == '/api/health':
         return 200, {'ok': True}
+
+    # последняя сборка: GET отдаёт приложению (без входа), POST пишет CI с секретным токеном
+    if path == '/api/build-info' and method == 'GET':
+        return 200, _read_build_info()
+    if path == '/api/build-info' and method == 'POST':
+        token = os.environ.get('BUILD_INFO_TOKEN') or ''
+        given = environ.get('HTTP_X_BUILD_TOKEN', '')
+        if not token or not hmac.compare_digest(given.encode('utf-8'), token.encode('utf-8')):
+            raise HttpError(403, 'нет доступа')
+        info = _read_json(environ)
+        return 200, _write_build_info(info)
 
     body = _read_json(environ) if method in ('POST', 'PUT') else {}
 

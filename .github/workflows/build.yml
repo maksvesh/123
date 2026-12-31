@@ -130,19 +130,21 @@ jobs:
             --title "Сборка ${{ github.run_number }}" \
             --notes "Android (APK) и Windows (portable .exe). Коммит ${{ github.sha }}."
 
-      - name: Publish latest.json to build-info branch
-        # приложение читает этот файл из raw.githubusercontent.com, а не из API GitHub (там лимит на адрес)
+      - name: Send build info to the server
+        # приложение берёт номер последней сборки с нашего сервера (не из API GitHub).
+        # Токен берётся из секрета BUILD_INFO_TOKEN; он не печатается в логах.
         env:
-          GH_TOKEN: ${{ github.token }}
+          BUILD_INFO_TOKEN: ${{ secrets.BUILD_INFO_TOKEN }}
         run: |
+          if [ -z "$BUILD_INFO_TOKEN" ]; then
+            echo "::warning::Секрет BUILD_INFO_TOKEN не задан, версия на сервер не отправлена"
+            exit 0
+          fi
           N="${{ github.run_number }}"
           BASE="https://github.com/${{ github.repository }}/releases/download/build-$N"
-          printf '{"build":%s,"apk":"%s/ranvik-chat.apk","exe":"%s/ranvik-chat.exe"}\n' "$N" "$BASE" "$BASE" > "$RUNNER_TEMP/latest.json"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan build-info-tmp
-          git rm -rf -q . || true
-          cp "$RUNNER_TEMP/latest.json" latest.json
-          git add latest.json
-          git commit -q -m "latest.json: сборка $N"
-          git push -f origin HEAD:refs/heads/build-info
+          printf '{"build":%s,"apk":"%s/ranvik-chat.apk","exe":"%s/ranvik-chat.exe"}' "$N" "$BASE" "$BASE" > "$RUNNER_TEMP/build-info.json"
+          curl -fsS -X POST "https://maksvesh.pythonanywhere.com/api/build-info" \
+            -H "X-Build-Token: $BUILD_INFO_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data-binary @"$RUNNER_TEMP/build-info.json" \
+            -o /dev/null && echo "Версия сборки $N отправлена на сервер"
