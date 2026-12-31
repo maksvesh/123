@@ -1736,6 +1736,15 @@
       'Результаты чтения придут следующим сообщением. Не выдумывай содержимое файлов и репозиториев: сначала прочитай.';
   }
 
+  // Частые синонимы, которые модель пишет вместо имён операций приложения
+  const GH_ALIASES = {
+    list_files: 'list_dir', list_directory: 'list_dir', ls: 'list_dir',
+    read_file: 'get_file', get_contents: 'get_file', cat: 'get_file',
+    write_file: 'put_file', create_file: 'put_file', upload_file: 'put_file', save_file: 'put_file',
+    remove_file: 'delete_path', remove_path: 'delete_path', rm: 'delete_path',
+    list_repositories: 'list_repos', repos: 'list_repos',
+  };
+
   function parseGhLines(block) {
     const ops = [];
     for (const line of String(block || '').split('\n')) {
@@ -1743,7 +1752,10 @@
       if (!t) continue;
       try {
         const o = JSON.parse(t);
-        if (o && typeof o.op === 'string') ops.push(o);
+        if (o && typeof o.op === 'string') {
+          o.op = GH_ALIASES[o.op] || o.op;
+          ops.push(o);
+        }
       } catch { ops.push({ op: '?', raw: t }); }
     }
     return ops;
