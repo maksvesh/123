@@ -21,7 +21,7 @@ import uuid
 
 DATA_FILE = os.environ.get('DATA_FILE') or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), 'data', 'db.json')
-MAX_BODY = 60 * 1024 * 1024          # чаты могут содержать фото
+MAX_BODY = 150 * 1024 * 1024         # чаты могут содержать файлы до 50 МБ (в base64 это примерно +33%)
 SESSION_MS = 90 * 24 * 3600 * 1000   # сессия живёт 90 дней
 AUTH_WINDOW_S = 15 * 60
 AUTH_MAX_ATTEMPTS = 30

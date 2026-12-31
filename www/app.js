@@ -89,7 +89,7 @@
 
   const MAX_TEXT_CHARS = 200000;
   const MAX_IMAGE_SIDE = 1600;
-  const MAX_FILE_BYTES = 10 * 1024 * 1024;
+  const MAX_FILE_BYTES = 50 * 1024 * 1024; // больше этого файл в чат не берём
   // Файлы с точкой в начале (.env, .gitignore) и служебные имена без расширения — тоже текст
   const TEXT_NAME = /(^|\/)(\.[a-z0-9_.-]+|dockerfile|makefile|procfile|license|readme)$/i;
   const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|xml|yaml|yml|ini|toml|log|html?|css|js|mjs|ts|jsx|tsx|py|java|kt|c|h|cpp|hpp|cs|go|rs|rb|php|sql|sh|bat|ps1|dart|swift|vue)$/i;
@@ -1096,7 +1096,7 @@
   }
 
   // ============ файлы и вложения ============
-  const MAX_KEEP_BYTES = 4 * 1024 * 1024; // исходный файл сохраняется в чате, если не больше этого размера
+  const MAX_KEEP_BYTES = 50 * 1024 * 1024; // исходный файл сохраняется в чате, если не больше этого размера
   function fileToDataUrl(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
