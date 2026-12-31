@@ -1710,7 +1710,9 @@
       'Новый репозиторий создаётся операцией create_repo(name, description, private) — по умолчанию приватный. ' +
       'Репозиторий удаляется операцией delete_repo(name или owner/name) — это необратимо, делай только по прямой просьбе пользователя. ' +
       'Можно работать с любым репозиторием, к которому у токена есть доступ: приложение добавит его в список само. ' +
-      'Ты можешь создавать любые файлы (put_file, путь с папками — папки создаются сами) и удалять любые файлы и папки (delete_path) в разрешённых репозиториях. Пустую папку создай через create_dir(repo, path, branch, message) — она появится с файлом .gitkeep. ' +
+      'Ты можешь создавать любые файлы (put_file, путь с папками — папки создаются сами) и удалять любые файлы и папки (delete_path) в разрешённых репозиториях. ' +
+      'Файл любого формата (картинка, PDF, архив и т.п.), который есть в библиотеке чатов, отправь через put_file с полем from_library: имя файла из библиотеки вместо content, например {"op":"put_file","repo":"owner/name","path":"img/meme.png","from_library":"meme.png","message":"Добавил картинку"}. ' +
+      'Пустую папку создай через create_dir(repo, path, branch, message) — она появится с файлом .gitkeep. ' +
       'ПО УМОЛЧАНИЮ работай с файлами прямо в основной ветке (branch = main), как коммитами в раздел Code. ' +
       'Не создавай ветки и pull request, если пользователь прямо об этом не просит.\n' +
       'Записи пользователь подтверждает кнопкой, поэтому после них жди результата. Пиши «жду подтверждения», а не «удалено/сохранено»: успех пиши только по полученному результату, и если результат — ошибка или «не подтвердилось», скажи об этом.\n' +
@@ -1873,9 +1875,22 @@
           try {
             sha = (await ghFetch(`/repos/${r}/contents/${ghPath(o.path)}?ref=${encodeURIComponent(o.branch)}`)).sha;
           } catch { /* файла ещё нет */ }
+          // содержимое: текст (content), готовый base64 (base64) или файл из библиотеки чатов (from_library) — любой формат
+          let b64;
+          if (o.from_library) {
+            const lib = collectLibrary();
+            const found = [...lib.files, ...lib.code, ...lib.images].find((x) => x.name === o.from_library);
+            const parts = found && dataUrlParts(found.href);
+            if (!parts) throw new Error('Файл не найден в библиотеке: ' + o.from_library);
+            b64 = parts[2];
+          } else if (o.base64) {
+            b64 = String(o.base64);
+          } else {
+            b64 = utf8ToB64(o.content || '');
+          }
           const res = await ghFetch(`/repos/${r}/contents/${ghPath(o.path)}`, {
             method: 'PUT',
-            body: { message: o.message || 'Изменение из Ranvik Chat', content: utf8ToB64(o.content || ''), branch: o.branch, ...(sha ? { sha } : {}) },
+            body: { message: o.message || 'Изменение из Ranvik Chat', content: b64, branch: o.branch, ...(sha ? { sha } : {}) },
           });
           out = `Файл сохранён: ${res.content.path} (коммит ${res.commit.sha.slice(0, 7)})`;
           break;
