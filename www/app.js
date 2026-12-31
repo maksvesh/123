@@ -1711,7 +1711,8 @@
       'Репозиторий удаляется операцией delete_repo(name или owner/name) — это необратимо, делай только по прямой просьбе пользователя. ' +
       'Можно работать с любым репозиторием, к которому у токена есть доступ: приложение добавит его в список само. ' +
       'Ты можешь создавать любые файлы (put_file, путь с папками — папки создаются сами) и удалять любые файлы и папки (delete_path) в разрешённых репозиториях. ' +
-      'Файл любого формата (картинка, PDF, архив и т.п.), который есть в библиотеке чатов, отправь через put_file с полем from_library: имя файла из библиотеки вместо content, например {"op":"put_file","repo":"owner/name","path":"img/meme.png","from_library":"meme.png","message":"Добавил картинку"}. ' +
+      'Картинки и другие бинарные файлы (png, jpg, pdf, zip и т.п.) НИКОГДА не записывай текстом и не меняй формат: ' +
+      'приложение возьмёт вложение из чата с тем же именем и отправит его как есть. Пример: {"op":"put_file","repo":"owner/name","path":"img/meme.png","from_library":"meme.png","message":"Добавил картинку"}. ' +
       'Пустую папку создай через create_dir(repo, path, branch, message) — она появится с файлом .gitkeep. ' +
       'ПО УМОЛЧАНИЮ работай с файлами прямо в основной ветке (branch = main), как коммитами в раздел Code. ' +
       'Не создавай ветки и pull request, если пользователь прямо об этом не просит.\n' +
@@ -1877,14 +1878,22 @@
           } catch { /* файла ещё нет */ }
           // содержимое: текст (content), готовый base64 (base64) или файл из библиотеки чатов (from_library) — любой формат
           let b64;
-          if (o.from_library) {
+          const BIN_EXT = /\.(png|jpe?g|gif|webp|bmp|ico|pdf|zip|rar|7z|gz|tar|docx|xlsx|pptx|mp3|mp4|wav|ogg|webm|mov|woff2?|ttf|otf)$/i;
+          const libFile = (name) => {
             const lib = collectLibrary();
-            const found = [...lib.files, ...lib.code, ...lib.images].find((x) => x.name === o.from_library);
+            const found = [...lib.images, ...lib.files, ...lib.code].find((x) => x.name === name);
             const parts = found && dataUrlParts(found.href);
-            if (!parts) throw new Error('Файл не найден в библиотеке: ' + o.from_library);
-            b64 = parts[2];
+            if (!parts) throw new Error('Файл не найден в библиотеке: ' + name);
+            return parts[2];
+          };
+          if (o.from_library) {
+            b64 = libFile(o.from_library);
           } else if (o.base64) {
             b64 = String(o.base64);
+          } else if (BIN_EXT.test(o.path || '')) {
+            // картинку или другой бинарный файл нельзя записать текстом: берём вложение с тем же именем
+            const base = String(o.path).split('/').pop();
+            b64 = libFile(base);
           } else {
             b64 = utf8ToB64(o.content || '');
           }
