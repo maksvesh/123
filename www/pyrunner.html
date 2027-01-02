@@ -6,7 +6,7 @@
 <!-- Песочница для запуска Python. Открыта без доступа к хранилищу и страницам приложения (sandbox="allow-scripts"),
      сеть ограничена загрузкой Pyodide с cdn.jsdelivr.net. -->
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src https://cdn.jsdelivr.net; img-src data:">
+      content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src https://cdn.jsdelivr.net https://pypi.org https://files.pythonhosted.org; img-src data:">
 <title>Python</title>
 </head>
 <body>
@@ -46,6 +46,11 @@ _out
     try {
       const py = await getPy();
       await py.runPythonAsync("import os\nos.environ['MPLBACKEND'] = 'Agg'");
+      // Django не входит в стандартный набор Pyodide: ставим чистый Python-пакет через micropip (PyPI)
+      if (/\bdjango\b/i.test(e.data.code)) {
+        await py.loadPackage('micropip');
+        await py.runPythonAsync("import micropip\nawait micropip.install('django')");
+      }
       await py.loadPackagesFromImports(e.data.code);
       const res = await py.runPythonAsync(e.data.code);
       if (res !== undefined && res !== null) send({ id, type: 'out', text: String(res) });

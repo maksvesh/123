@@ -6,7 +6,7 @@
 <!-- Песочница предпросмотра HTML/CSS/JS. Открыта без доступа к данным приложения (sandbox="allow-scripts"),
      сетевые запросы из страницы запрещены (connect-src 'none'). -->
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: https:; font-src data: https:; media-src data: https:; connect-src 'none'">
+      content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://cdnjs.cloudflare.com; style-src 'unsafe-inline'; img-src data: https:; font-src data: https:; media-src data: https:; connect-src 'none'">
 <title>Предпросмотр</title>
 </head>
 <body>
@@ -27,6 +27,15 @@
       body = '<style>' + code.replace(/<\/style/gi, '<\\/style') + '</style>';
     } else if (e.data.kind === 'js') {
       body = LOGGER + '<script>' + code.replace(/<\/script/gi, '<\\/script') + '<\/script>';
+    } else if (e.data.kind === 'react') {
+      // React и Babel из cdnjs (версии зафиксированы). Код компилируется в браузере из JSX/TSX.
+      // Ожидается, что компонент отрисован через ReactDOM.createRoot(document.getElementById('root')).render(...)
+      body = LOGGER +
+        '<div id="root"></div>' +
+        '<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.development.js"><\/script>' +
+        '<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.development.js"><\/script>' +
+        '<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.25.6/babel.min.js"><\/script>' +
+        '<script type="text/babel" data-presets="react,typescript">' + code.replace(/<\/script/gi, '<\\/script') + '<\/script>';
     } else {
       body = LOGGER + code;
     }
