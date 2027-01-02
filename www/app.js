@@ -193,7 +193,7 @@
     const ext = ((/\.([a-z0-9]+)$/i.exec(name) || [])[1] || '').toLowerCase();
     const langKey = (lang || ext || '').toLowerCase();
     const isPy = /^(python|py)$/.test(langKey);
-    const isWeb = /^(html?|css|js|javascript|svg|jsx|tsx|react)$/.test(langKey);
+    const isWeb = /^(html?|css|js|javascript|svg)$/.test(langKey);
     openedFile = { name, href, lang: langKey, text: '' };
     $('#fileRun').hidden = !(isPy || isWeb);
     $('#fileRun').textContent = isPy ? '▶ Запустить' : '▶ Открыть';
@@ -932,7 +932,7 @@
   // Предпросмотр HTML/CSS/JS в песочнице webrunner.html (открывается в диалоге)
   let webPending = null;
   function openPreview(lang, code) {
-    const kind = /^css$/i.test(lang) ? 'css' : /^(js|javascript)$/i.test(lang) ? 'js' : /^(jsx|tsx|react)$/i.test(lang) ? 'react' : 'html';
+    const kind = /^css$/i.test(lang) ? 'css' : /^(js|javascript)$/i.test(lang) ? 'js' : 'html';
     webPending = { kind, code };
     $('#webTitle').textContent = kind === 'html' ? 'HTML' : kind.toUpperCase();
     $('#webLog').textContent = '';
@@ -956,7 +956,7 @@
     if (/^ask$/i.test(lang)) return askCard(code);
     if (/^gh$/i.test(lang)) return ghCard(code);
     const isPy = /^(python|py)$/i.test(lang);
-    const isWeb = /^(html?|css|js|javascript|svg|jsx|tsx|react)$/i.test(lang);
+    const isWeb = /^(html?|css|js|javascript|svg)$/i.test(lang);
     const rec = isPy ? runOutputs.get(code) : null;
     let runBtn = '';
     if (isPy) runBtn = `<button data-run ${runCurrent ? 'disabled' : ''}>▶ Запустить</button>`;
