@@ -74,6 +74,19 @@
     'создавать файлы вручную. Если нужна страница, сайт, скрипт или другой файл, выведи его полностью одним блоком кода ' +
     'с языком (например ```html или ```python). Блок HTML/CSS/JS приложение откроет кнопкой «Открыть», Python — кнопкой «Запустить». ' +
     'Если к репозиторию GitHub подключён и пользователь просит сохранить файл туда, используй блок gh.';
+  // Подключается, когда речь о Django: в песочнице Python проект должен быть одним файлом
+  const DJANGO_WORDS = /(django|джанго)/i;
+  const DJANGO_INSTRUCTION =
+    'Если просят сайт на Django, пиши ОДИН файл Python, без manage.py, отдельных папок и runserver. ' +
+    'В начале настрой Django и подключи маршруты текущего модуля: ' +
+    'import django\nfrom django.conf import settings\n' +
+    'settings.configure(DEBUG=True, SECRET_KEY="dev", ROOT_URLCONF=__name__, ALLOWED_HOSTS=["*"], ' +
+    'INSTALLED_APPS=["django.contrib.contenttypes", "django.contrib.auth"], ' +
+    'DATABASES={"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}}, MIDDLEWARE=[])\n' +
+    'django.setup()\n' +
+    'Дальше определи urlpatterns (путь, view) и функции-представления, возвращающие HttpResponse. ' +
+    'Для проверки выполни: from django.test import Client; print(Client().get("/").content.decode()). ' +
+    'Не используй сеть, внешние API и отдельные шаблоны-файлы: HTML пиши строкой в коде.';
   const ASK_INSTRUCTION =
     'Если запрос неоднозначен и без уточнения нельзя дать точный ответ, задай один вопрос пользователю. ' +
     'Оформи вопрос блоком кода, первая строка которого: ```ask, а содержимое — JSON вида ' +
@@ -1387,8 +1400,10 @@
     const useFiles = settings.autoInstructions ? FILE_WORDS.test(lastText) : settings.allowFiles;
     const useAsk = settings.autoInstructions ? ASK_WORDS.test(lastText) : settings.allowQuestions;
     const useGh = settings.allowGithub && ghEnabled() && (!settings.autoInstructions || GH_WORDS.test(lastText));
+    const useDjango = DJANGO_WORDS.test(lastText);
     if (useFiles) system += (system ? '\n\n' : '') + FILE_INSTRUCTION;
     if (useAsk) system += (system ? '\n\n' : '') + ASK_INSTRUCTION;
+    if (useDjango) system += (system ? '\n\n' : '') + DJANGO_INSTRUCTION;
     if (settings.hideSensitive) system += (system ? '\n\n' : '') + PII_INSTRUCTION;
     if (useGh) system += (system ? '\n\n' : '') + ghInstruction(lastText);
     if (chat.summary) system += (system ? '\n\n' : '') + 'Паспорт сюжета: предыдущая часть разговора, сжатая. Держись его фактов и не противоречь им:\n' + chat.summary;
