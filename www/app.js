@@ -96,7 +96,8 @@
     'Заглушки будут заменены на настоящие значения у пользователя.';
 
   const COMPACT_TOKENS = 25000;   // порог, после которого старые сообщения сжимаются в паспорт сюжета
-  const SUMMARY_MAX = 30000;      // паспорт не длиннее этого числа символов
+  const SUMMARY_MAX = 100000;     // паспорт не длиннее этого числа символов
+  const SUMMARY_OUT_TOKENS = 40000; // лимит ответа модели при составлении паспорта
   const KEEP_TOKENS = 6000;       // последние сообщения, которые остаются без сжатия (не меньше двух)
   const CHARS_PER_TOKEN = 3;      // грубая оценка для русского и смешанного текста
 
@@ -1626,7 +1627,7 @@
             '6) открытые линии, обещания и нерешённые вопросы. ' +
             'Если есть предыдущий паспорт, верни ПОЛНЫЙ обновлённый паспорт: сохрани все его факты и события от начала, ' +
             'а новые события добавь в конец хронологии. Не присылай только дополнение к паспорту. ' +
-            'Без вступления, не длиннее 30000 символов.',
+            'Без вступления, не длиннее 100000 символов.',
         },
         {
           role: 'user',
@@ -1635,6 +1636,7 @@
         },
       ],
     };
+    body.max_tokens = SUMMARY_OUT_TOKENS;
     let text = (await complete(body, signal, () => {})).trim();
     if (!text) return false;
     if (text.length > SUMMARY_MAX) text = text.slice(0, SUMMARY_MAX) + '\n[…краткое содержание обрезано]';
@@ -2176,7 +2178,9 @@
     renderMessages(true);
     const ctrl = new AbortController();
     abortCtrl = ctrl;
-    if (estimateTokens(chat) > COMPACT_TOKENS) {
+    // Паспорт уже входит в оценку (он в системном промпте), поэтому вычитаем его из триггера
+    const passportTokens = Math.ceil((chat.summary || '').length / CHARS_PER_TOKEN);
+    if (estimateTokens(chat) - passportTokens > COMPACT_TOKENS) {
       try {
         await compactChat(chat, ctrl.signal);
       } catch (e) {
